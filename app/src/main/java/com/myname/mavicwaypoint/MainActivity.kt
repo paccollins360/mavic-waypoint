@@ -255,7 +255,6 @@ class MainActivity : AppCompatActivity() {
             .flightPathMode(WaypointMissionFlightPathMode.NORMAL)
             .headingMode(WaypointMissionHeadingMode.AUTO)
             .finishedAction(WaypointMissionFinishedAction.GO_HOME)
-            .exitMissionOnRCSignalLostEnabled(false)
             .gotoFirstWaypointMode(WaypointMissionGotoWaypointMode.SAFELY)
 
         for (gp in waypoints) {
