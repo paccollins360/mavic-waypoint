@@ -29,16 +29,6 @@ jobs:
         with:
           gradle-version: '8.4'
 
-      - name: Inject DJI App Key from GitHub Secret
-        env:
-          DJI_API_KEY: ${{ secrets.DJI_API_KEY }}
-        run: |
-          if [ -z "$DJI_API_KEY" ]; then
-            echo "ERROR: Missing DJI_API_KEY secret! Add it under Settings -> Secrets and variables -> Actions."
-            exit 1
-          fi
-          sed -i "s|PASTE_YOUR_DJI_APP_KEY_HERE|$DJI_API_KEY|g" app/src/main/AndroidManifest.xml
-
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
 

@@ -59,9 +59,6 @@ No Google Maps API key or credit card is required—only one free **DJI App Key*
 1. Create a free account at https://github.com/ in your phone's browser.
 2. Tap **+** → **New repository**, name it `mavic-waypoint`, set it to **Private**, and tap **Create repository**.
 3. Unzip `MavicWaypointApp.zip` on your phone (using your Files app), then upload all the files and folders inside `MavicWaypointApp/` (including the hidden `.github/workflows/build-apk.yml` file) to the repository.
-4. Keep your DJI App Key secret: open your repository's **Settings → Secrets and variables → Actions → New repository secret**:
-   - **Name:** `DJI_API_KEY`
-   - **Secret:** paste your key from https://developer.dji.com/
-5. Open the **Actions** tab → **Build Android APK** → **Run workflow**.
-6. Wait ~5 minutes for the green checkmark. Tap the completed run → scroll to **Artifacts** → download **`MavicWaypoint-APK`**.
-7. Unzip it on your phone, tap **`app-debug.apk`**, allow installing from your browser/Files app if prompted, and open **Mavic Waypoint**!
+4. Open the **Actions** tab → **Build Android APK** → **Run workflow**.
+5. Wait ~5 minutes for the green checkmark. Tap the completed run → scroll to **Artifacts** → download **`MavicWaypoint-APK`**.
+6. Unzip it on your phone, tap **`app-debug.apk`**, allow installing from your browser/Files app if prompted, and open **Mavic Waypoint**!
