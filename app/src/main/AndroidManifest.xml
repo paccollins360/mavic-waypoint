@@ -38,7 +38,7 @@
         <!-- ========================================================== -->
         <meta-data
             android:name="com.dji.sdk.API_KEY"
-            android:value="PASTE_YOUR_DJI_APP_KEY_HERE" />
+            android:value="cd6e79cabbf16808f48f8896" />
 
         <uses-library
             android:name="org.apache.http.legacy"
