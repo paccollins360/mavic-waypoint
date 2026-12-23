@@ -26,11 +26,9 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
 
       - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+        run: ./gradlew assembleDebug --no-daemon
         env:
           DJI_SDK_APP_KEY: ${{ secrets.DJI_SDK_APP_KEY }}
 
