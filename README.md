@@ -4,6 +4,9 @@ This complete Android app lets you tap waypoints on a free map and fly your **or
 
 No Google Maps API key or credit card is required—only one free **DJI App Key**.
 
+## Build tools
+The project builds with Android SDK Platform 34, Android Build Tools 34.0.0, JDK 17, and Gradle 8.4. These are build-computer requirements; they do not need to match your phone's Android version. The GitHub Actions workflow installs these automatically.
+
 ---
 
 ## Step 1: Install Android Studio (once)
@@ -24,7 +27,7 @@ No Google Maps API key or credit card is required—only one free **DJI App Key*
 ## Step 3: Paste your DJI App Key into the project
 1. Unzip `MavicWaypointApp.zip` onto your computer.
 2. Open `app/src/main/AndroidManifest.xml` in Notepad or Android Studio.
-3. Find `PASTE_YOUR_DJI_APP_KEY_HERE` and replace it with your real key:
+3. In the `com.dji.sdk.API_KEY` metadata entry, replace the existing `android:value` with your DJI App Key:
    ```xml
    <meta-data
        android:name="com.dji.sdk.API_KEY"
