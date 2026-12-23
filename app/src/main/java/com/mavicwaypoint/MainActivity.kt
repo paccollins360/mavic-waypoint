@@ -383,14 +383,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun registerDjiSdk() {
+    try {
         if (requiredPermissions.any {
                 ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-            }) {
+        }} {
             tvConnectionStatus.text = "Permissions required to connect to DJI"
             return
         }
-        (application as MApplication).registerSdkIfNeeded(sdkListener)
+        (application as? MApplication)?.registerSdkIfNeeded(sdkListener)
+    } catch (e: Throwable) {
+        tvConnectionStatus.text = "DJI SDK error: ${e.message ?: e::class.java.simpleName}"
     }
+}
+    
+    
 
     private fun attachMissionListener() {
         getWaypointOperator()?.addListener(object : WaypointMissionOperatorListener {
