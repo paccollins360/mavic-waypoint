@@ -386,7 +386,7 @@ class MainActivity : AppCompatActivity() {
     try {
         if (requiredPermissions.any {
                 ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-        }} {
+        }) {
             tvConnectionStatus.text = "Permissions required to connect to DJI"
             return
         }
