@@ -349,11 +349,23 @@ class MainActivity : AppCompatActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == PERMISSION_REQUEST_CODE) {
-            registerDjiSdk()
+            if (requiredPermissions.all {
+                    ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+                }) {
+                registerDjiSdk()
+            } else {
+                tvConnectionStatus.text = "Permissions denied — grant access to connect to DJI"
+            }
         }
     }
 
     private fun registerDjiSdk() {
+        if (requiredPermissions.any {
+                ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+            }) {
+            tvConnectionStatus.text = "Permissions required to connect to DJI"
+            return
+        }
         if (!isRegistrationInProgress.compareAndSet(false, true)) return
         DJISDKManager.getInstance().registerApp(applicationContext, object : DJISDKManager.SDKManagerCallback {
             override fun onRegister(error: DJIError) {
