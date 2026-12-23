@@ -51,7 +51,7 @@ class DjiFlightControllerHomePointApi(
         return suspendCancellableCoroutine { continuation ->
             flightController.setHomeLocation(
                 coordinate,
-                object : CommonCallbacks.CompletionCallback {
+                object : CommonCallbacks.CompletionCallback<DJIError> {
                     override fun onResult(error: DJIError?) {
                         if (continuation.isActive) continuation.resume(error)
                     }
