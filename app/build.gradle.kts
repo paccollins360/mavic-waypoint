@@ -31,11 +31,11 @@ val hasReleaseSigning = releaseKeystorePath != null &&
     releaseKeyPassword.isNotBlank()
 
 android {
-    namespace = "com.mavicwaypoint"
+    namespace = "com.myname.mavicwaypoint"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.mavicwaypoint"
+        applicationId = "com.myname.mavicwaypoint"
         minSdk = 24
         targetSdk = 35
         versionCode = 1
