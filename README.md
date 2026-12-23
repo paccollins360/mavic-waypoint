@@ -21,16 +21,13 @@ No Google Maps API key or credit card is required—only one free **DJI App Key*
    - **Category:** Hobby / Other
 4. Copy the generated **App Key** string.
 
-## Step 3: Paste your DJI App Key into the project
+## Step 3: Configure your DJI App Key locally
 1. Unzip `MavicWaypointApp.zip` onto your computer.
-2. Open `app/src/main/AndroidManifest.xml` in Notepad or Android Studio.
-3. Find `PASTE_YOUR_DJI_APP_KEY_HERE` and replace it with your real key:
-   ```xml
-   <meta-data
-       android:name="com.dji.sdk.API_KEY"
-       android:value="YOUR_ACTUAL_KEY_HERE" />
+2. In the project root, open `local.properties` (create it if it does not exist) and add:
+   ```properties
+   DJI_API_KEY=YOUR_ACTUAL_KEY_HERE
    ```
-4. Save the file.
+3. Keep `local.properties` private; it is ignored by Git. Alternatively, set the `DJI_API_KEY` environment variable when running Gradle.
 
 ## Step 4: Turn on USB Debugging on your Android phone
 1. Open **Settings → About phone** and tap **Build number** 7 times until it says you're a developer.

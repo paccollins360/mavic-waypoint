@@ -3,6 +3,16 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+def localProperties = new Properties()
+def localPropertiesFile = rootProject.file('local.properties')
+if (localPropertiesFile.exists()) {
+    localPropertiesFile.withInputStream { localProperties.load(it) }
+}
+
+def djiApiKey = providers.gradleProperty('DJI_API_KEY')
+    .orElse(providers.environmentVariable('DJI_API_KEY'))
+    .orElse(localProperties.getProperty('DJI_API_KEY', 'PASTE_YOUR_DJI_APP_KEY_HERE'))
+
 android {
     namespace 'com.myname.mavicwaypoint'
     compileSdk 34
@@ -14,6 +24,7 @@ android {
         versionCode 1
         versionName "1.0"
         multiDexEnabled true
+        manifestPlaceholders = [djiApiKey: djiApiKey.get()]
 
         ndk {
             abiFilters 'armeabi-v7a', 'arm64-v8a'
