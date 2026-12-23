@@ -126,7 +126,7 @@ fun MavicMissionPresetV2.toWaypointMissionBuilder(strict: Boolean = false): Mapp
     builder
         .headingMode(headingMode)
         .repeatTimes(defaults.repeatTimes.coerceIn(1, 255))
-        .gimbalPitchRotationEnabled(defaults.gimbalPitchRotationEnabled)
+        .setGimbalPitchRotationEnabled(defaults.gimbalPitchRotationEnabled)
         .exitMissionOnRCSignalLostEnabled(failsafe.exitMissionOnRCSignalLost)
         .finishedAction(
             when (failsafe.finishedAction.uppercase()) {
