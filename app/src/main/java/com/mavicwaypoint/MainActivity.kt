@@ -1,4 +1,4 @@
-package com.myname.mavicwaypoint
+package com.mavicwaypoint
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -6,26 +6,25 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.preference.PreferenceManager
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import dji.common.battery.BatteryState
 import dji.common.error.DJIError
-import dji.common.error.DJISDKError
 import dji.common.flightcontroller.simulator.InitializationData
 import dji.common.mission.waypoint.*
 import dji.common.model.LocationCoordinate2D
-import dji.sdk.base.BaseComponent
-import dji.sdk.base.BaseProduct
 import dji.sdk.flightcontroller.FlightController
 import dji.sdk.mission.waypoint.WaypointMissionOperator
 import dji.sdk.mission.waypoint.WaypointMissionOperatorListener
 import dji.sdk.products.Aircraft
-import dji.sdk.sdkmanager.DJISDKInitEvent
 import dji.sdk.sdkmanager.DJISDKManager
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
@@ -35,7 +34,6 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
-import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : AppCompatActivity() {
 
@@ -59,8 +57,35 @@ class MainActivity : AppCompatActivity() {
     private var isPaused = false
     private var isSimulatorOn = false
 
-    private val isRegistrationInProgress = AtomicBoolean(false)
-    private val PERMISSION_REQUEST_CODE = 1001
+    private val sdkListener = object : MApplication.SdkListener {
+        override fun onStatus(message: String) {
+            tvConnectionStatus.text = message
+        }
+
+        override fun onSdkRegistered() {
+            attachMissionListener()
+        }
+
+        override fun onProductConnected() {
+            attachTelemetryListeners()
+        }
+
+        override fun onComponentChanged() {
+            attachTelemetryListeners()
+        }
+    }
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        if (requiredPermissions.all {
+                ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+            }) {
+            registerDjiSdk()
+        } else {
+            tvConnectionStatus.text = "Permissions denied — grant access to connect to DJI"
+        }
+    }
 
     private val requiredPermissions: Array<String>
         get() {
@@ -69,6 +94,13 @@ class MainActivity : AppCompatActivity() {
                 Manifest.permission.ACCESS_COARSE_LOCATION,
                 Manifest.permission.READ_PHONE_STATE
             )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                list.add(Manifest.permission.BLUETOOTH_CONNECT)
+                list.add(Manifest.permission.BLUETOOTH_SCAN)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                list.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
             if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
                 list.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                 list.add(Manifest.permission.READ_EXTERNAL_STORAGE)
@@ -87,6 +119,14 @@ class MainActivity : AppCompatActivity() {
         Configuration.getInstance().userAgentValue = packageName
 
         setContentView(R.layout.activity_main)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            val contentView = findViewById<View>(android.R.id.content).getChildAt(0)
+            ViewCompat.setOnApplyWindowInsetsListener(contentView) { view, insets ->
+                val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+                view.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
+                insets
+            }
+        }
 
         tvConnectionStatus = findViewById(R.id.tvConnectionStatus)
         tvTelemetry = findViewById(R.id.tvTelemetry)
@@ -338,24 +378,7 @@ class MainActivity : AppCompatActivity() {
         if (missing.isEmpty()) {
             registerDjiSdk()
         } else {
-            ActivityCompat.requestPermissions(this, missing.toTypedArray(), PERMISSION_REQUEST_CODE)
-        }
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == PERMISSION_REQUEST_CODE) {
-            if (requiredPermissions.all {
-                    ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
-                }) {
-                registerDjiSdk()
-            } else {
-                tvConnectionStatus.text = "Permissions denied — grant access to connect to DJI"
-            }
+            permissionLauncher.launch(missing.toTypedArray())
         }
     }
 
@@ -366,47 +389,7 @@ class MainActivity : AppCompatActivity() {
             tvConnectionStatus.text = "Permissions required to connect to DJI"
             return
         }
-        if (!isRegistrationInProgress.compareAndSet(false, true)) return
-        DJISDKManager.getInstance().registerApp(applicationContext, object : DJISDKManager.SDKManagerCallback {
-            override fun onRegister(error: DJIError) {
-                runOnUiThread {
-                    if (error == DJISDKError.REGISTRATION_SUCCESS) {
-                        tvConnectionStatus.text = "SDK Ready — Plug in Mavic Pro RC"
-                        DJISDKManager.getInstance().startConnectionToProduct()
-                        attachMissionListener()
-                    } else {
-                        tvConnectionStatus.text = "SDK Register Error: ${error.description}"
-                    }
-                }
-            }
-
-            override fun onProductDisconnect() {
-                runOnUiThread { tvConnectionStatus.text = "Disconnected — Plug in Mavic Pro RC" }
-            }
-
-            override fun onProductConnect(product: BaseProduct?) {
-                runOnUiThread {
-                    val name = product?.model?.displayName ?: "DJI Aircraft"
-                    tvConnectionStatus.text = "Connected: $name"
-                    attachTelemetryListeners()
-                }
-            }
-
-            override fun onProductChanged(product: BaseProduct?) {
-                onProductConnect(product)
-            }
-
-            override fun onComponentChange(
-                componentKey: BaseProduct.ComponentKey?,
-                oldComponent: BaseComponent?,
-                newComponent: BaseComponent?
-            ) {
-                if (newComponent != null) attachTelemetryListeners()
-            }
-
-            override fun onInitProcess(event: DJISDKInitEvent?, totalProcess: Int) {}
-            override fun onDatabaseDownloadProgress(current: Long, total: Long) {}
-        })
+        (application as MApplication).registerSdkIfNeeded(sdkListener)
     }
 
     private fun attachMissionListener() {
@@ -516,5 +499,10 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         mapView.onPause()
+    }
+
+    override fun onDestroy() {
+        (application as MApplication).removeSdkListener(sdkListener)
+        super.onDestroy()
     }
 }

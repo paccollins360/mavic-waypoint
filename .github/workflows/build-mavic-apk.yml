@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Mavic APK
 
 on:
   push:
@@ -22,19 +22,21 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.4'
+          gradle-version: '8.7'
 
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
+        env:
+          DJI_SDK_APP_KEY: ${{ secrets.DJI_SDK_APP_KEY }}
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MavicWaypoint-APK
+          name: mavic-waypoint-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30

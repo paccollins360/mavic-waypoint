@@ -5,7 +5,7 @@ This complete Android app lets you tap waypoints on a free map and fly your **or
 No Google Maps API key or credit card is required—only one free **DJI App Key**.
 
 ## Build tools
-The project builds with Android SDK Platform 34, Android Build Tools 34.0.0, JDK 17, and Gradle 8.4. These are build-computer requirements; they do not need to match your phone's Android version. The GitHub Actions workflow installs these automatically.
+The project builds with Android SDK Platform 35, Android Build Tools 35.0.0, JDK 17, and Gradle 8.7. These are build-computer requirements; they do not need to match your phone's Android version. The GitHub Actions workflow installs these automatically.
 
 ---
 
@@ -20,20 +20,18 @@ The project builds with Android SDK Platform 34, Android Build Tools 34.0.0, JDK
    - **App Type:** Mobile SDK
    - **Platform:** Android
    - **App Name:** Mavic Waypoint
-   - **Package Name:** `com.myname.mavicwaypoint`  *(must match exactly!)*
+   - **Package Name:** `com.mavicwaypoint`  *(must match exactly!)*
    - **Category:** Hobby / Other
 4. Copy the generated **App Key** string.
 
-## Step 3: Paste your DJI App Key into the project
-1. Unzip `MavicWaypointApp.zip` onto your computer.
-2. Open `app/src/main/AndroidManifest.xml` in Notepad or Android Studio.
-3. In the `com.dji.sdk.API_KEY` metadata entry, replace the existing `android:value` with your DJI App Key:
-   ```xml
-   <meta-data
-       android:name="com.dji.sdk.API_KEY"
-       android:value="YOUR_ACTUAL_KEY_HERE" />
-   ```
-4. Save the file.
+## Step 3: Configure your DJI App Key
+For a local build, add `DJI_SDK_APP_KEY=YOUR_ACTUAL_KEY_HERE` to the project's root `local.properties` file. Alternatively, pass it as a Gradle property or set it as an environment variable named `DJI_SDK_APP_KEY`. Do not commit the key.
+
+For GitHub Actions builds, add a repository Actions secret named `DJI_SDK_APP_KEY` under **Settings → Secrets and variables → Actions**. The build workflow reads this secret automatically.
+
+Release builds use the debug signing key unless all four release-signing environment variables are set: `MAVIC_KEYSTORE_PATH`, `MAVIC_KEYSTORE_PASSWORD`, `MAVIC_KEY_ALIAS`, and `MAVIC_KEY_PASSWORD`.
+
+Do not embed a GitHub personal access token in the Android app; APK contents are extractable. Public releases need no token, while private Actions artifacts should be accessed through a trusted token provider.
 
 ## Step 4: Turn on USB Debugging on your Android phone
 1. Open **Settings → About phone** and tap **Build number** 7 times until it says you're a developer.
@@ -61,7 +59,7 @@ The project builds with Android SDK Platform 34, Android Build Tools 34.0.0, JDK
 
 1. Create a free account at https://github.com/ in your phone's browser.
 2. Tap **+** → **New repository**, name it `mavic-waypoint`, set it to **Private**, and tap **Create repository**.
-3. Unzip `MavicWaypointApp.zip` on your phone (using your Files app), then upload all the files and folders inside `MavicWaypointApp/` (including the hidden `.github/workflows/build-apk.yml` file) to the repository.
-4. Open the **Actions** tab → **Build Android APK** → **Run workflow**.
-5. Wait ~5 minutes for the green checkmark. Tap the completed run → scroll to **Artifacts** → download **`MavicWaypoint-APK`**.
+3. Unzip `MavicWaypointApp.zip` on your phone (using your Files app), then upload all the files and folders inside `MavicWaypointApp/` (including the hidden `.github/workflows/build-mavic-apk.yml` file) to the repository.
+4. Open the **Actions** tab → **Build Mavic APK** → **Run workflow**.
+5. Wait ~5 minutes for the green checkmark. Tap the completed run → scroll to **Artifacts** → download **`mavic-waypoint-debug-apk`**.
 6. Unzip it on your phone, tap **`app-debug.apk`**, allow installing from your browser/Files app if prompted, and open **Mavic Waypoint**!
