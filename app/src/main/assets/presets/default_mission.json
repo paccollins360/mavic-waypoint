@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 2,
+  "id": "mavic-straight-150ft-rth",
+  "name": "Straight-Line 150ft Mission",
+  "units": {
+    "distance": "ft",
+    "speed": "mph"
+  },
+  "defaults": {
+    "flightSpeedMph": 45.0,
+    "altitudeFeet": 150.0,
+    "flightPathMode": "STRAIGHT",
+    "sdkFlightPathMode": "NORMAL",
+    "headingMode": "AUTO",
+    "gimbalPitchRotationEnabled": true,
+    "repeatTimes": 1,
+    "waypointEndActions": {
+      "enabled": true,
+      "staySeconds": 5,
+      "toggleLights": {
+        "enabled": true,
+        "sequence": ["OFF", "ON"]
+      }
+    }
+  },
+  "homePoint": {
+    "placementEnabled": true,
+    "source": "MANUAL_MAP_PIN",
+    "lat": null,
+    "lng": null,
+    "updatedAtEpochMs": null
+  },
+  "failsafe": {
+    "rthAltitudeFeet": 150.0,
+    "rthSpeedMph": 45.0,
+    "endOfMissionRthMode": "HOME_POINT_PLACEMENT",
+    "allowedEndOfMissionRthModes": [
+      "HOME_POINT_PLACEMENT",
+      "CONTROLLER_LOCATION"
+    ],
+    "controllerLocation": {
+      "followControllerEnabled": false,
+      "minUpdateIntervalSeconds": 5,
+      "minDistanceMeters": 10.0,
+      "lat": null,
+      "lng": null
+    },
+    "finishedAction": "GO_HOME",
+    "exitMissionOnRCSignalLost": false,
+    "rcSignalLostBehavior": "CONTINUE_MISSION",
+    "lowBatteryAction": "GO_HOME",
+    "lowBatteryPercent": 25
+  },
+  "constraints": {
+    "maxFlightDistanceMiles": 4.0,
+    "maxAltitudeFeet": 1500.0,
+    "minAltitudeFeet": 15.0,
+    "minWaypointSpacingFeet": 10.0,
+    "sdkSpeedCapMps": 15.0
+  },
+  "waypoints": [
+    {
+      "index": 0,
+      "lat": 33.8705,
+      "lng": -79.7553,
+      "altitudeFeet": 150.0,
+      "speedMph": 45.0,
+      "headingDegrees": 0,
+      "gimbalPitchDegrees": -35.0,
+      "turnMode": "CLOCKWISE",
+      "endActions": {
+        "enabled": true,
+        "staySeconds": 5,
+        "toggleLights": {
+          "enabled": true,
+          "sequence": ["OFF", "ON"]
+        }
+      }
+    }
+  ]
+}
