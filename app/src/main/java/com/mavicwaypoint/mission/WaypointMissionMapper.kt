@@ -127,7 +127,7 @@ fun MavicMissionPresetV2.toWaypointMissionBuilder(strict: Boolean = false): Mapp
         .headingMode(headingMode)
         .repeatTimes(defaults.repeatTimes.coerceIn(1, 255))
         .setGimbalPitchRotationEnabled(defaults.gimbalPitchRotationEnabled)
-        .exitMissionOnRCSignalLostEnabled(failsafe.exitMissionOnRCSignalLost)
+        .setExitMissionOnRCSignalLostEnabled(failsafe.exitMissionOnRCSignalLost)
         .finishedAction(
             when (failsafe.finishedAction.uppercase()) {
                 "AUTO_LAND" -> WaypointMissionFinishedAction.AUTO_LAND
