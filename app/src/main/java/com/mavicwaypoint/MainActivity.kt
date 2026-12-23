@@ -120,7 +120,7 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(R.layout.activity_main)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            val contentView = findViewById<android.View.viewGroup>(android.R.id.content).getChildAt(0)
+            val contentView = (findViewById<View>(android.R.id.content) as android.view.ViewGroup).getChildAt(0)
             ViewCompat.setOnApplyWindowInsetsListener(contentView) { view, insets ->
                 val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
                 view.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
