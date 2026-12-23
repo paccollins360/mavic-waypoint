@@ -338,6 +338,7 @@ class MainActivity : AppCompatActivity() {
         if (missing.isEmpty()) {
             registerDjiSdk()
         } else {
+            tvConnectionStatus.text = "Grant permissions to initialize DJI SDK"
             ActivityCompat.requestPermissions(this, missing.toTypedArray(), PERMISSION_REQUEST_CODE)
         }
     }
@@ -349,7 +350,14 @@ class MainActivity : AppCompatActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == PERMISSION_REQUEST_CODE) {
-            registerDjiSdk()
+            val allGranted = requiredPermissions.all {
+                ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+            }
+            if (allGranted) {
+                registerDjiSdk()
+            } else {
+                tvConnectionStatus.text = "Required permissions denied. Enable them in app settings."
+            }
         }
     }
 
