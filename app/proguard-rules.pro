@@ -1,6 +1,6 @@
 -keep class dji.** {*;}
 -keep interface dji.** {*;}
--keep class com.secneo.** {*;}
+-keep class com.cySdkyc.clx.** {*;}
 -keep class org.xeustechnologies.** {*;}
 -dontwarn dji.**
--dontwarn com.secneo.**
+-dontwarn com.cySdkyc.clx.**
