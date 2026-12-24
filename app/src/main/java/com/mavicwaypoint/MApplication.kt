@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.multidex.MultiDex
+import com.cySdkyc.clx.Helper
 import dji.common.error.DJIError
 import dji.common.error.DJISDKError
 import dji.sdk.base.BaseComponent
@@ -38,8 +39,7 @@ class MApplication : Application() {
         MultiDex.install(this)
         sdkClassLoaderError = null
         try {
-            val helperClass = Class.forName("com.secneo.sdk.Helper")
-            helperClass.getMethod("install", Application::class.java).invoke(null, this)
+            Helper.install(this)
         } catch (error: Exception) {
             recordClassLoaderError(error)
         } catch (error: LinkageError) {
