@@ -20,14 +20,14 @@ The project builds with Android SDK Platform 35, Android Build Tools 35.0.0, JDK
    - **App Type:** Mobile SDK
    - **Platform:** Android
    - **App Name:** Mavic Waypoint
-   - **Package Name:** `com.mavicwaypoint`  *(must match exactly!)*
+   - **Package Name:** `com.myname.mavicwaypoint`  *(must match exactly!)*
    - **Category:** Hobby / Other
 4. Copy the generated **App Key** string.
 
 ## Step 3: Configure your DJI App Key
-For a local build, add `DJI_SDK_APP_KEY=YOUR_ACTUAL_KEY_HERE` to the project's root `local.properties` file. Alternatively, pass it as a Gradle property or set it as an environment variable named `DJI_SDK_APP_KEY`. Do not commit the key.
+For a local build, add `DJI_SDK_APP_KEY=YOUR_ACTUAL_KEY_HERE` to the project's root `local.properties` file, or set it as an environment variable named `DJI_SDK_APP_KEY`. Do not commit the key.
 
-For GitHub Actions builds, add a repository Actions secret named `DJI_SDK_APP_KEY` under **Settings → Secrets and variables → Actions**. The build workflow reads this secret automatically.
+For GitHub Actions builds, add a repository Actions secret named `DJI_SDK_APP_KEY` under **Settings → Secrets and variables → Actions**. The build workflow reads this secret automatically. Rebuild and reinstall the APK after adding or changing the secret; an existing APK does not receive the new key.
 
 Release builds use the debug signing key unless all four release-signing environment variables are set: `MAVIC_KEYSTORE_PATH`, `MAVIC_KEYSTORE_PASSWORD`, `MAVIC_KEY_ALIAS`, and `MAVIC_KEY_PASSWORD`.
 
