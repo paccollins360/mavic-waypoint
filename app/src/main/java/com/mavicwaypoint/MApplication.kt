@@ -36,12 +36,24 @@ class MApplication : Application() {
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         MultiDex.install(this)
+        sdkClassLoaderError = null
         try {
             val helperClass = Class.forName("com.secneo.sdk.Helper")
             helperClass.getMethod("install", Application::class.java).invoke(null, this)
-        } catch (error: ReflectiveOperationException) {
-            Log.e(TAG, "Failed to install the DJI SDK class loader", error)
+        } catch (error: Exception) {
+            recordClassLoaderError(error)
+        } catch (error: LinkageError) {
+            recordClassLoaderError(error)
         }
+    }
+
+    private fun recordClassLoaderError(error: Throwable) {
+        Log.e(TAG, "Failed to install the DJI SDK class loader", error)
+        sdkClassLoaderError = generateSequence(error) { it.cause }
+            .take(8)
+            .joinToString("\nCaused by: ") {
+                "${it.javaClass.name}: ${it.message ?: "(no message)"}"
+            }
     }
 
     fun registerSdkIfNeeded(listener: SdkListener) {
@@ -119,7 +131,9 @@ class MApplication : Application() {
         listeners.forEach { it.onStatus(message) }
     }
 
-    private companion object {
-        const val TAG = "MApplication"
+    companion object {
+        private const val TAG = "MApplication"
+        var sdkClassLoaderError: String? = null
+            private set
     }
 }

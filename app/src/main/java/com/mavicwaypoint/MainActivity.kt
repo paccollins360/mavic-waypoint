@@ -12,6 +12,7 @@ import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -140,6 +141,14 @@ class MainActivity : AppCompatActivity() {
         setupMap()
         setupButtons()
         checkAndRequestPermissions()
+        MApplication.sdkClassLoaderError?.let { error ->
+            val dialog = AlertDialog.Builder(this)
+                .setTitle("DJI class loader failed")
+                .setMessage(error)
+                .setPositiveButton("OK", null)
+                .show()
+            dialog.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
+        }
     }
 
     private fun setupMap() {
@@ -392,7 +401,12 @@ class MainActivity : AppCompatActivity() {
         }
         (application as? MApplication)?.registerSdkIfNeeded(sdkListener)
     } catch (e: Throwable) {
-        tvConnectionStatus.text = "DJI SDK error: ${e.message ?: e::class.java.simpleName}"
+        val loaderStatus = if (MApplication.sdkClassLoaderError == null) {
+            "class loader installed"
+        } else {
+            "class loader installation failed; see diagnostic"
+        }
+        tvConnectionStatus.text = "DJI SDK error: ${e.message ?: e::class.java.simpleName} ($loaderStatus)"
     }
 }
     
