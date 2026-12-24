@@ -27,7 +27,9 @@ The project builds with Android SDK Platform 35, Android Build Tools 35.0.0, JDK
 ## Step 3: Configure your DJI App Key
 For a local build, add `DJI_SDK_APP_KEY=YOUR_ACTUAL_KEY_HERE` to the project's root `local.properties` file, or set it as an environment variable named `DJI_SDK_APP_KEY`. Do not commit the key.
 
-For GitHub Actions builds, add a repository Actions secret named `DJI_SDK_APP_KEY` under **Settings → Secrets and variables → Actions**. The build workflow reads this secret automatically. Rebuild and reinstall the APK after adding or changing the secret; an existing APK does not receive the new key.
+For GitHub Actions builds on the default branch, add a repository Actions secret named `DJI_SDK_APP_KEY` under **Settings → Secrets and variables → Actions**. Use a private repository: the generated APK contains the key. Rebuild and reinstall after adding or changing the secret; an existing APK does not receive the new key.
+
+On the `diagnose-dji-loader` branch, use **environment secrets**, not repository secrets: create the `dji-private-build` environment and add `DJI_SDK_APP_KEY` and a separate `APK_ARCHIVE_PASSWORD` of at least 16 characters. Its manually triggered workflow uploads only a password-encrypted 7z archive. Extract the APK on your device using that password; the APK itself contains the DJI key and must be kept private.
 
 Release builds use the debug signing key unless all four release-signing environment variables are set: `MAVIC_KEYSTORE_PATH`, `MAVIC_KEYSTORE_PASSWORD`, `MAVIC_KEY_ALIAS`, and `MAVIC_KEY_PASSWORD`.
 
