@@ -392,25 +392,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun registerDjiSdk() {
-    try {
-        if (requiredPermissions.any {
-                ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-        }) {
-            tvConnectionStatus.text = "Permissions required to connect to DJI"
-            return
+        try {
+            if (MApplication.sdkClassLoaderError != null) {
+                tvConnectionStatus.text = "DJI class loader failed; see diagnostic"
+                return
+            }
+            if (requiredPermissions.any {
+                    ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+                }) {
+                tvConnectionStatus.text = "Permissions required to connect to DJI"
+                return
+            }
+            (application as? MApplication)?.registerSdkIfNeeded(sdkListener)
+        } catch (e: Throwable) {
+            val loaderStatus = if (MApplication.sdkClassLoaderError == null) {
+                "class loader check passed"
+            } else {
+                "class loader initialization failed; see diagnostic"
+            }
+            tvConnectionStatus.text = "DJI SDK error: ${e.message ?: e::class.java.simpleName} ($loaderStatus)"
         }
-        (application as? MApplication)?.registerSdkIfNeeded(sdkListener)
-    } catch (e: Throwable) {
-        val loaderStatus = if (MApplication.sdkClassLoaderError == null) {
-            "class loader installed"
-        } else {
-            "class loader installation failed; see diagnostic"
-        }
-        tvConnectionStatus.text = "DJI SDK error: ${e.message ?: e::class.java.simpleName} ($loaderStatus)"
     }
-}
-    
-    
 
     private fun attachMissionListener() {
         getWaypointOperator()?.addListener(object : WaypointMissionOperatorListener {
