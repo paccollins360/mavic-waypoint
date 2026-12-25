@@ -54,6 +54,7 @@ If the app reports a DJI SDK class-loading error, the installer returning withou
 5. **Indoors test:** Tap **Sim: ON**, drop 2–3 waypoints on the map, and tap **Upload & Fly** — the app will fly virtually with **no propellers spinning**.
 6. **Real outdoor flight:** Flip controller to **P-mode**, stay in an open field within line of sight, set a safe altitude (e.g., 30 m), and keep a thumb on the controller's **Pause / Sport** switch for instant manual takeover.
 
+On the map, blue six-point stars mark waypoints and an orange pitchfork marks the drone.
 
 ---
 

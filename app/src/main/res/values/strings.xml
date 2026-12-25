@@ -1,5 +1,7 @@
 <resources>
     <string name="app_name">Mavic Waypoint</string>
+    <string name="map_only">Map only</string>
+    <string name="show_controls">Show controls</string>
     <string-array name="mission_finish_actions">
         <item>Return home</item>
         <item>Land</item>
