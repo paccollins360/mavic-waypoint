@@ -56,6 +56,10 @@ If the app reports a DJI SDK class-loading error, the installer returning withou
 
 On the map, blue six-point stars mark waypoints and an orange pitchfork marks the drone.
 
+Tap a waypoint to view its coordinates and set its altitude (5–120 m), speed to the next waypoint (1–15 m/s), and arrival actions. Add up to 15 onboard actions in order: stay for 1–6 seconds, take a photo, or start/stop recording. Remove and re-add actions to change their order. The bottom altitude and speed controls remain the defaults for waypoints that have not been edited; saving a waypoint gives it its own values.
+
+The optional front-light setting is sent by the phone when arrival is reported, independently of the onboard actions. It requires an active connection and its timing relative to those actions is not guaranteed. Edits made after uploading apply to the next mission upload, not the mission already loaded on the aircraft. Test actions in the simulator before flying.
+
 ---
 
 ## Phone-Only Option: Free Cloud Build with GitHub Actions (No Computer Needed)

@@ -37,7 +37,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:text="Mission: Tap the map; tap a waypoint to set its front-light action"
+            android:text="Mission: Tap the map to add waypoints; tap a waypoint to edit it"
             android:textColor="#64B5F6"
             android:textSize="12sp" />
     </LinearLayout>
