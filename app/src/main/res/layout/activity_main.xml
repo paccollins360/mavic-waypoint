@@ -36,7 +36,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:text="Mission: Tap the map to add waypoints (min 2)"
+            android:text="Mission: Tap the map; tap a waypoint to set its front-light action"
             android:textColor="#64B5F6"
             android:textSize="12sp" />
     </LinearLayout>
@@ -113,6 +113,30 @@
                 android:textSize="11sp"
                 android:backgroundTint="#37474F"
                 android:textColor="#FFFFFF" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="At mission end:"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spFinishAction"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:entries="@array/mission_finish_actions"
+                android:spinnerMode="dropdown" />
         </LinearLayout>
 
         <!-- Primary Mission Buttons -->
