@@ -44,6 +44,8 @@ Do not embed a GitHub personal access token in the Android app; APK contents are
 3. At the top bar, make sure your Android phone is selected in the device dropdown, then click the green **▶ Run** button.
 4. The app will install and open directly on your phone!
 
+If the app reports a DJI SDK class-loading error, the installer returning without an error does not guarantee that the SDK loaded. Use a physical ARM device, install the complete APK, and check `adb logcat` for `MApplication`, `MainActivity`, and DJI loader errors. If deploying from Android Studio, try enabling **Always install with package manager** in the Run/Debug configuration. DJI SDK v4 compatibility can also depend on the Android device and OS version.
+
 ## Step 6: First Flight (Test in Simulator first!)
 1. **Force-close DJI GO 4** on your phone so it doesn't block the USB connection.
 2. Power on your **Mavic Pro** and remote controller, and connect your phone to the controller.

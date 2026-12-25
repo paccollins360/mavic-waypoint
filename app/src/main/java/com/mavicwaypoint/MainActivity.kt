@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.preference.PreferenceManager
+import android.util.Log
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -443,25 +444,31 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun registerDjiSdk() {
-    try {
-        if (requiredPermissions.any {
-                ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-        }) {
-            tvConnectionStatus.text = "Permissions required to connect to DJI"
-            return
+        try {
+            if (requiredPermissions.any {
+                    ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+            }) {
+                tvConnectionStatus.text = "Permissions required to connect to DJI"
+                return
+            }
+            (application as MApplication).registerSdkIfNeeded(sdkListener)
+        } catch (error: Exception) {
+            reportDjiSdkError(error)
+        } catch (error: LinkageError) {
+            reportDjiSdkError(error)
         }
-        (application as? MApplication)?.registerSdkIfNeeded(sdkListener)
-    } catch (e: Throwable) {
+    }
+
+    private fun reportDjiSdkError(error: Throwable) {
+        Log.e("MainActivity", "DJI SDK registration failed", error)
         val loaderStatus = if (MApplication.sdkClassLoaderError == null) {
-            "class loader installed"
+            "class loader installer returned; SDK loading not verified"
         } else {
             "class loader installation failed; see diagnostic"
         }
-        tvConnectionStatus.text = "DJI SDK error: ${e.message ?: e::class.java.simpleName} ($loaderStatus)"
+        tvConnectionStatus.text =
+            "DJI SDK error: ${error.message ?: error::class.java.simpleName} ($loaderStatus)"
     }
-}
-    
-    
 
     private fun attachMissionListener() {
         getWaypointOperator()?.addListener(object : WaypointMissionOperatorListener {
