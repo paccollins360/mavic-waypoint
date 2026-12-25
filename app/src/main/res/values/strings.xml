@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">Mavic Waypoint</string>
+    <string-array name="mission_finish_actions">
+        <item>Return home</item>
+        <item>Land</item>
+        <item>Hover at last waypoint</item>
+    </string-array>
 </resources>
