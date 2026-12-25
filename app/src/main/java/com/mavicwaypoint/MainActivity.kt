@@ -7,6 +7,8 @@ import android.os.Build
 import android.os.Bundle
 import android.preference.PreferenceManager
 import android.util.Log
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -64,14 +66,15 @@ class MainActivity : AppCompatActivity() {
         var altitude: Float? = null,
         var speed: Float? = null,
         var actions: List<PlannedAction> = emptyList(),
-        var frontLight: LightState? = null
+        var frontLight: LightState? = null,
+        var lightDelaySeconds: Int = 0
     )
 
     private data class PlannedAction(val type: WaypointActionType, val parameter: Int, val label: String)
 
     private val waypoints = mutableListOf<PlannedWaypoint>()
     private val waypointMarkers = mutableListOf<Marker>()
-    private var uploadedFrontLightActions: List<LightState?> = emptyList()
+    private var uploadedFrontLightActions: List<FrontLightAction?> = emptyList()
     private var pathLine: Polyline? = null
     private var droneMarker: Marker? = null
     private val executedWaypointLightActions = mutableSetOf<Int>()
@@ -95,6 +98,7 @@ class MainActivity : AppCompatActivity() {
         override fun onProductConnected() {
             attachTelemetryListeners()
         }
+    private data class FrontLightAction(val state: LightState, val delaySeconds: Int)
 
         override fun onComponentChanged() {
             attachTelemetryListeners()
@@ -102,11 +106,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val permissionLauncher = registerForActivityResult(
+    private val lightActionHandler = Handler(Looper.getMainLooper())
+    private val pendingLightActions = mutableMapOf<Int, Runnable>()
+    private var missionListener: WaypointMissionOperatorListener? = null
+    private var listenerOperator: WaypointMissionOperator? = null
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         if (requiredPermissions.all {
                 ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
             }) {
+    private var isMissionExecuting = false
             registerDjiSdk()
         } else {
             tvConnectionStatus.text = "Permissions denied — grant access to connect to DJI"
@@ -352,7 +361,7 @@ class MainActivity : AppCompatActivity() {
         val altitude = numberField(waypoint.altitude ?: defaultAltitude())
         label("Speed to next waypoint (m/s, 1–15)")
         val speed = numberField(waypoint.speed ?: defaultSpeed())
-        label("Front light on arrival (requires phone connection)")
+        label("Front light (phone-controlled; requires connection)")
         val light = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
@@ -404,6 +413,7 @@ class MainActivity : AppCompatActivity() {
                                 .setTitle("Stay duration")
                                 .setItems(durations) { _, duration ->
                                     val seconds = duration + 1
+                            cancelPendingLightActions("mission paused")
                                     actions.add(PlannedAction(WaypointActionType.STAY, seconds * 1000, "Stay $seconds s"))
                                     refreshActions()
                                 }
@@ -431,6 +441,10 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cancel", null)
             .show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    if (err == null) {
+                        cancelPendingLightActions("mission stopped")
+                        isMissionExecuting = false
+                    }
             val newAltitude = altitude.text.toString().toFloatOrNull()
             val newSpeed = speed.text.toString().toFloatOrNull()
             if (newAltitude == null || !newAltitude.isFinite() || newAltitude !in 5f..120f) {
@@ -470,7 +484,9 @@ class MainActivity : AppCompatActivity() {
         val alt = defaultAltitude()
         val speed = defaultSpeed()
         val maxSpeed = maxOf(speed, waypoints.maxOf { it.speed ?: speed }, 2f)
-        val lightActions = waypoints.map { it.frontLight }
+        val lightActions = waypoints.map { waypoint ->
+            waypoint.frontLight?.let { FrontLightAction(it, waypoint.lightDelaySeconds) }
+        }
 
         val builder = WaypointMission.Builder()
             .autoFlightSpeed(speed)
@@ -539,6 +555,13 @@ class MainActivity : AppCompatActivity() {
         }
         val sim = fc.simulator ?: return
         if (!isSimulatorOn) {
+        label("Light delay after reported arrival (seconds, 0–90)")
+        val lightDelay = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(waypoint.lightDelaySeconds.toString())
+        }
+        content.addView(lightDelay)
+        label("To approximate a light change after a stay, set the delay to the stay duration. Timing and order are not guaranteed.")
             val startLat = if (isValidLatLng(droneLat, droneLng)) droneLat else 34.0007
             val startLng = if (isValidLatLng(droneLat, droneLng)) droneLng else -81.0348
             val data = InitializationData.createInstance(
@@ -607,10 +630,15 @@ class MainActivity : AppCompatActivity() {
         tvConnectionStatus.text =
             "DJI SDK error: ${error.message ?: error::class.java.simpleName} ($loaderStatus)"
     }
+            val newLightDelay = lightDelay.text.toString().toIntOrNull()
 
     private fun attachMissionListener() {
-        getWaypointOperator()?.addListener(object : WaypointMissionOperatorListener {
+        val operator = getWaypointOperator() ?: return
+        missionListener?.let { listenerOperator?.removeListener(it) }
+        val listener = object : WaypointMissionOperatorListener {
             override fun onDownloadUpdate(event: WaypointMissionDownloadEvent) {}
+            } else if (light.selectedItemPosition != 0 && (newLightDelay == null || newLightDelay !in 0..90)) {
+                lightDelay.error = "Enter a delay from 0 to 90 seconds"
             override fun onUploadUpdate(event: WaypointMissionUploadEvent) {
                 val progress = event.progress
                 if (progress != null) {
@@ -620,23 +648,29 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+                waypoint.lightDelaySeconds = newLightDelay?.takeIf { it in 0..90 } ?: 0
 
             override fun onExecutionUpdate(event: WaypointMissionExecutionEvent) {
                 val progress = event.progress
                 if (progress != null) {
                     runOnUiThread {
                         tvMissionState.text =
-                            "Flying -> WP ${progress.targetWaypointIndex + 1} (${event.currentState.name})"
-                    }
-                    if (progress.isWaypointReached) {
-                        executeWaypointFrontLightAction(progress.targetWaypointIndex)
+                            "Flying -> WP ${waypointIndex + 1} (${event.currentState.name})"
+                        if (reached && isMissionExecuting && !isPaused) {
+                            scheduleWaypointFrontLightAction(waypointIndex)
+                        }
                     }
                 }
             }
 
             override fun onExecutionStart() {
-                executedWaypointLightActions.clear()
-                runOnUiThread { tvMissionState.text = "Mission: Flying!" }
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    cancelPendingLightActions("new mission started")
+                    executedWaypointLightActions.clear()
+                    isMissionExecuting = true
+                    tvMissionState.text = "Mission: Flying!"
+                }
             }
 
             override fun onExecutionFinish(error: DJIError?) {
@@ -700,9 +734,29 @@ class MainActivity : AppCompatActivity() {
         return (DJISDKManager.getInstance().product as? Aircraft)?.flightController
     }
 
-    private fun executeWaypointFrontLightAction(waypointIndex: Int) {
+    private fun scheduleWaypointFrontLightAction(waypointIndex: Int) {
+        val action = uploadedFrontLightActions.getOrNull(waypointIndex) ?: return
         if (!executedWaypointLightActions.add(waypointIndex)) return
-        val targetState = uploadedFrontLightActions.getOrNull(waypointIndex) ?: return
+        if (action.delaySeconds == 0) {
+            executeWaypointFrontLightAction(waypointIndex, action.state)
+            return
+        }
+        val task = Runnable {
+            pendingLightActions.remove(waypointIndex)
+            executeWaypointFrontLightAction(waypointIndex, action.state)
+        }
+        pendingLightActions[waypointIndex] = task
+        lightActionHandler.postDelayed(task, action.delaySeconds * 1000L)
+    }
+
+    private fun cancelPendingLightActions(reason: String) {
+        if (pendingLightActions.isEmpty()) return
+        pendingLightActions.values.forEach { lightActionHandler.removeCallbacks(it) }
+        pendingLightActions.clear()
+        showToast("Pending light changes cancelled: $reason")
+    }
+
+    private fun executeWaypointFrontLightAction(waypointIndex: Int, targetState: LightState) {
         val fc = getFlightController()
         if (fc == null) {
             runOnUiThread {
@@ -736,7 +790,10 @@ class MainActivity : AppCompatActivity() {
                     showToast("WP ${waypointIndex + 1}: light action failed: ${error.description}")
                 }
             }
-        })
+        }
+        missionListener = listener
+        listenerOperator = operator
+        operator.addListener(listener)
     }
 
     private fun getWaypointOperator(): WaypointMissionOperator? {
@@ -766,3 +823,12 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 }
+                    val waypointIndex = progress.targetWaypointIndex
+                    val reached = progress.isWaypointReached
+                        if (isDestroyed) return@runOnUiThread
+                    if (isDestroyed) return@runOnUiThread
+                    cancelPendingLightActions("mission ended")
+                    isMissionExecuting = false
+        isMissionExecuting = false
+        missionListener?.let { listenerOperator?.removeListener(it) }
+        cancelPendingLightActions("screen closed")
