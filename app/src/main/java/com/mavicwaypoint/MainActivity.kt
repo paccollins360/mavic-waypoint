@@ -21,9 +21,11 @@ import androidx.core.view.WindowInsetsCompat
 import com.mavicwaypoint.mission.LightState
 import dji.common.battery.BatteryState
 import dji.common.error.DJIError
+import dji.common.flightcontroller.LEDsSettings
 import dji.common.flightcontroller.simulator.InitializationData
 import dji.common.mission.waypoint.*
 import dji.common.model.LocationCoordinate2D
+import dji.common.util.CommonCallbacks
 import dji.sdk.flightcontroller.FlightController
 import dji.sdk.mission.waypoint.WaypointMissionOperator
 import dji.sdk.mission.waypoint.WaypointMissionOperatorListener
@@ -562,15 +564,31 @@ class MainActivity : AppCompatActivity() {
         }
 
         val enabled = targetState == LightState.ON
-        fc.setLEDsEnabled(enabled) { error ->
-            runOnUiThread {
-                if (error == null) {
-                    showToast("WP ${waypointIndex + 1}: front light ${if (enabled) "ON" else "OFF"}")
-                } else {
+        fc.getLEDsEnabledSettings(object : CommonCallbacks.CompletionCallbackWith<LEDsSettings> {
+            override fun onSuccess(current: LEDsSettings) {
+                val settings = LEDsSettings.Builder()
+                    .frontLEDsOn(enabled)
+                    .rearLEDsOn(current.areRearLEDsOn())
+                    .statusIndicatorOn(current.isStatusIndicatorOn)
+                    .beaconsOn(current.areBeaconsOn())
+                    .build()
+                fc.setLEDsEnabledSettings(settings) { error ->
+                    runOnUiThread {
+                        if (error == null) {
+                            showToast("WP ${waypointIndex + 1}: front light ${if (enabled) "ON" else "OFF"}")
+                        } else {
+                            showToast("WP ${waypointIndex + 1}: light action failed: ${error.description}")
+                        }
+                    }
+                }
+            }
+
+            override fun onFailure(error: DJIError) {
+                runOnUiThread {
                     showToast("WP ${waypointIndex + 1}: light action failed: ${error.description}")
                 }
             }
-        }
+        })
     }
 
     private fun getWaypointOperator(): WaypointMissionOperator? {
