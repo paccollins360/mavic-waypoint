@@ -7,6 +7,7 @@
 
     <!-- Top Status & Telemetry Bar -->
     <LinearLayout
+        android:id="@+id/statusPanel"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
@@ -42,14 +43,31 @@
     </LinearLayout>
 
     <!-- Full-screen OpenStreetMap -->
-    <org.osmdroid.views.MapView
-        android:id="@+id/mapView"
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1" />
+        android:layout_weight="1">
+
+        <org.osmdroid.views.MapView
+            android:id="@+id/mapView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <Button
+            android:id="@+id/btnToggleMap"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_gravity="top|end"
+            android:layout_margin="12dp"
+            android:backgroundTint="#37474F"
+            android:text="@string/map_only"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp" />
+    </FrameLayout>
 
     <!-- Bottom Controls Panel -->
     <LinearLayout
+        android:id="@+id/controlsPanel"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"

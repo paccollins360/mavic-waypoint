@@ -47,6 +47,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvTelemetry: TextView
     private lateinit var tvMissionState: TextView
     private lateinit var mapView: MapView
+    private lateinit var statusPanel: View
+    private lateinit var controlsPanel: View
+    private lateinit var btnToggleMap: Button
     private lateinit var etAltitude: EditText
     private lateinit var etSpeed: EditText
     private lateinit var spFinishAction: Spinner
@@ -65,6 +68,7 @@ class MainActivity : AppCompatActivity() {
     private var batteryPercent = -1
     private var isPaused = false
     private var isSimulatorOn = false
+    private var isMapExpanded = false
 
     private val sdkListener = object : MApplication.SdkListener {
         override fun onStatus(message: String) {
@@ -141,6 +145,9 @@ class MainActivity : AppCompatActivity() {
         tvTelemetry = findViewById(R.id.tvTelemetry)
         tvMissionState = findViewById(R.id.tvMissionState)
         mapView = findViewById(R.id.mapView)
+        statusPanel = findViewById(R.id.statusPanel)
+        controlsPanel = findViewById(R.id.controlsPanel)
+        btnToggleMap = findViewById(R.id.btnToggleMap)
         etAltitude = findViewById(R.id.etAltitude)
         etSpeed = findViewById(R.id.etSpeed)
         spFinishAction = findViewById(R.id.spFinishAction)
@@ -181,6 +188,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupButtons() {
+        btnToggleMap.setOnClickListener {
+            isMapExpanded = !isMapExpanded
+            val panelVisibility = if (isMapExpanded) View.GONE else View.VISIBLE
+            statusPanel.visibility = panelVisibility
+            controlsPanel.visibility = panelVisibility
+            btnToggleMap.setText(
+                if (isMapExpanded) R.string.show_controls else R.string.map_only
+            )
+            mapView.requestLayout()
+        }
+
         findViewById<Button>(R.id.btnLocate).setOnClickListener {
             if (isValidLatLng(droneLat, droneLng)) {
                 mapView.controller.animateTo(GeoPoint(droneLat, droneLng))
@@ -263,7 +281,8 @@ class MainActivity : AppCompatActivity() {
         val marker = Marker(mapView).apply {
             position = point
             title = "WP $index"
-            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            icon = ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_waypoint_star)
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
             setOnMarkerClickListener { clickedMarker, _ ->
                 showWaypointActionDialog(index - 1, clickedMarker)
                 true
@@ -542,6 +561,7 @@ class MainActivity : AppCompatActivity() {
                         droneMarker = Marker(mapView).apply {
                             position = pos
                             title = "Mavic Pro"
+                            icon = ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_drone_pitchfork)
                             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                         }
                         mapView.overlays.add(droneMarker)
