@@ -24,6 +24,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.widget.doAfterTextChanged
 import com.mavicwaypoint.mission.LightState
 import dji.common.battery.BatteryState
 import dji.common.error.DJIError
@@ -45,6 +46,7 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -60,9 +62,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var spFinishAction: Spinner
     private lateinit var btnPause: Button
     private lateinit var btnSimulator: Button
+    private lateinit var waypointInfo: View
+    private lateinit var tvWaypointInfo: TextView
+    private var selectedWaypointIndex: Int? = null
 
     private data class PlannedWaypoint(
-        val point: GeoPoint,
+        var point: GeoPoint,
         var altitude: Float? = null,
         var speed: Float? = null,
         var actions: List<PlannedAction> = emptyList(),
@@ -175,6 +180,8 @@ class MainActivity : AppCompatActivity() {
         spFinishAction = findViewById(R.id.spFinishAction)
         btnPause = findViewById(R.id.btnPause)
         btnSimulator = findViewById(R.id.btnSimulator)
+        waypointInfo = findViewById(R.id.waypointInfo)
+        tvWaypointInfo = findViewById(R.id.tvWaypointInfo)
 
         setupMap()
         setupButtons()
@@ -210,6 +217,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupButtons() {
+        findViewById<Button>(R.id.btnEditWaypoint).setOnClickListener {
+            selectedWaypointIndex?.takeIf { it in waypoints.indices }?.let { showWaypointDialog(it) }
+        }
+        findViewById<Button>(R.id.btnCloseWaypointInfo).setOnClickListener { hideWaypointInfo() }
+        etAltitude.doAfterTextChanged { updateWaypointInfo() }
+        etSpeed.doAfterTextChanged { updateWaypointInfo() }
         btnToggleMap.setOnClickListener {
             isMapExpanded = !isMapExpanded
             val panelVisibility = if (isMapExpanded) View.GONE else View.VISIBLE
@@ -310,9 +323,19 @@ class MainActivity : AppCompatActivity() {
             icon = ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_waypoint_star)
             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
             setOnMarkerClickListener { _, _ ->
-                showWaypointDialog(index - 1)
+                showWaypointInfo(index - 1)
                 true
             }
+            setDraggable(true)
+            setOnMarkerDragListener(object : Marker.OnMarkerDragListener {
+                override fun onMarkerDragStart(marker: Marker) {}
+                override fun onMarkerDrag(marker: Marker) {
+                    moveWaypoint(index - 1, marker.position)
+                }
+                override fun onMarkerDragEnd(marker: Marker) {
+                    moveWaypoint(index - 1, marker.position)
+                }
+            })
         }
         waypointMarkers.add(marker)
         mapView.overlays.add(marker)
@@ -322,6 +345,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun clearWaypoints() {
+        hideWaypointInfo()
         waypoints.clear()
         waypointMarkers.forEach { mapView.overlays.remove(it) }
         waypointMarkers.clear()
@@ -333,14 +357,55 @@ class MainActivity : AppCompatActivity() {
 
     private fun redrawPathLine() {
         pathLine?.let { mapView.overlays.remove(it) }
+        pathLine = null
         if (waypoints.size >= 2) {
             pathLine = Polyline(mapView).apply {
                 setPoints(waypoints.map { it.point })
                 outlinePaint.color = Color.parseColor("#1A73E8")
                 outlinePaint.strokeWidth = 6f
             }
-            mapView.overlays.add(pathLine)
+            mapView.overlays.add(1, pathLine)
         }
+    }
+
+    private fun moveWaypoint(index: Int, point: GeoPoint) {
+        val waypoint = waypoints.getOrNull(index) ?: return
+        waypoint.point = GeoPoint(point.latitude, point.longitude)
+        waypointMarkers.getOrNull(index)?.position = waypoint.point
+        redrawPathLine()
+        if (selectedWaypointIndex == index) updateWaypointInfo()
+        mapView.invalidate()
+    }
+
+    private fun showWaypointInfo(index: Int) {
+        selectedWaypointIndex = index
+        waypointInfo.visibility = View.VISIBLE
+        updateWaypointInfo()
+    }
+
+    private fun hideWaypointInfo() {
+        selectedWaypointIndex = null
+        waypointInfo.visibility = View.GONE
+    }
+
+    private fun updateWaypointInfo() {
+        val index = selectedWaypointIndex ?: return
+        val waypoint = waypoints.getOrNull(index) ?: return
+        val altitude = waypoint.altitude ?: defaultAltitude()
+        val speed = waypoint.speed ?: defaultSpeed()
+        val actions = waypoint.actions.joinToString(", ") { it.label }.ifEmpty { "None" }
+        val light = when (waypoint.frontLight) {
+            LightState.ON -> "ON after ${waypoint.lightDelaySeconds}s"
+            LightState.OFF -> "OFF after ${waypoint.lightDelaySeconds}s"
+            null -> "No change"
+        }
+        tvWaypointInfo.text = String.format(
+            Locale.US,
+            "Waypoint %d\nLat: %.6f  Lon: %.6f\nAltitude: %.1f m%s\nSpeed: %.1f m/s%s\nActions: %s\nFront light: %s\nLong-press and drag marker to move.",
+            index + 1, waypoint.point.latitude, waypoint.point.longitude,
+            altitude, if (waypoint.altitude == null) " (default)" else "",
+            speed, if (waypoint.speed == null) " (default)" else "", actions, light
+        )
     }
 
     private fun showWaypointDialog(waypointIndex: Int) {
@@ -471,6 +536,7 @@ class MainActivity : AppCompatActivity() {
                     else -> null
                 }
                 waypoint.lightDelaySeconds = newLightDelay?.takeIf { it in 0..90 } ?: 0
+                updateWaypointInfo()
                 dialog.dismiss()
             }
         }
