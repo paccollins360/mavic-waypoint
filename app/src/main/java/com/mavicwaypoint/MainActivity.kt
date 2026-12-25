@@ -8,8 +8,11 @@ import android.os.Bundle
 import android.preference.PreferenceManager
 import android.util.Log
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
@@ -56,9 +59,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnPause: Button
     private lateinit var btnSimulator: Button
 
-    private val waypoints = mutableListOf<GeoPoint>()
+    private data class PlannedWaypoint(
+        val point: GeoPoint,
+        var altitude: Float? = null,
+        var speed: Float? = null,
+        var actions: List<PlannedAction> = emptyList(),
+        var frontLight: LightState? = null
+    )
+
+    private data class PlannedAction(val type: WaypointActionType, val parameter: Int, val label: String)
+
+    private val waypoints = mutableListOf<PlannedWaypoint>()
     private val waypointMarkers = mutableListOf<Marker>()
-    private val frontLightActions = mutableListOf<LightState?>()
+    private var uploadedFrontLightActions: List<LightState?> = emptyList()
     private var pathLine: Polyline? = null
     private var droneMarker: Marker? = null
     private val executedWaypointLightActions = mutableSetOf<Int>()
@@ -274,8 +287,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun addWaypoint(point: GeoPoint) {
-        waypoints.add(point)
-        frontLightActions.add(null)
+        waypoints.add(PlannedWaypoint(point))
         val index = waypoints.size
 
         val marker = Marker(mapView).apply {
@@ -283,8 +295,8 @@ class MainActivity : AppCompatActivity() {
             title = "WP $index"
             icon = ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_waypoint_star)
             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-            setOnMarkerClickListener { clickedMarker, _ ->
-                showWaypointActionDialog(index - 1, clickedMarker)
+            setOnMarkerClickListener { _, _ ->
+                showWaypointDialog(index - 1)
                 true
             }
         }
@@ -297,7 +309,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun clearWaypoints() {
         waypoints.clear()
-        frontLightActions.clear()
         waypointMarkers.forEach { mapView.overlays.remove(it) }
         waypointMarkers.clear()
         pathLine?.let { mapView.overlays.remove(it) }
@@ -310,7 +321,7 @@ class MainActivity : AppCompatActivity() {
         pathLine?.let { mapView.overlays.remove(it) }
         if (waypoints.size >= 2) {
             pathLine = Polyline(mapView).apply {
-                setPoints(waypoints)
+                setPoints(waypoints.map { it.point })
                 outlinePaint.color = Color.parseColor("#1A73E8")
                 outlinePaint.strokeWidth = 6f
             }
@@ -318,35 +329,133 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showWaypointActionDialog(waypointIndex: Int, marker: Marker) {
-        val options = arrayOf("No light change", "Front light OFF", "Front light ON")
-        val current = frontLightActions.getOrNull(waypointIndex)
-        val checked = when (current) {
-            null -> 0
-            LightState.OFF -> 1
-            LightState.ON -> 2
+    private fun showWaypointDialog(waypointIndex: Int) {
+        val waypoint = waypoints[waypointIndex]
+        val actions = waypoint.actions.toMutableList()
+        val padding = (16 * resources.displayMetrics.density).toInt()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padding, 0, padding, 0)
+        }
+        fun label(text: String) {
+            content.addView(TextView(this).apply { this.text = text })
+        }
+        fun numberField(value: Float): EditText = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText(value.toString())
+            content.addView(this)
         }
 
-        AlertDialog.Builder(this)
-            .setTitle("WP ${waypointIndex + 1} action")
-            .setSingleChoiceItems(options, checked) { dialog, which ->
-                frontLightActions[waypointIndex] = when (which) {
+        label("Location: ${waypoint.point.latitude}, ${waypoint.point.longitude}")
+        label("Altitude (m, 5–120)")
+        val altitude = numberField(waypoint.altitude ?: defaultAltitude())
+        label("Speed to next waypoint (m/s, 1–15)")
+        val speed = numberField(waypoint.speed ?: defaultSpeed())
+        label("Front light on arrival (requires phone connection)")
+        val light = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("No light change", "Front light OFF", "Front light ON")
+            )
+            setSelection(when (waypoint.frontLight) {
+                null -> 0
+                LightState.OFF -> 1
+                LightState.ON -> 2
+            })
+        }
+        content.addView(light)
+        label("Onboard actions (in order)")
+        val actionList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(actionList)
+        fun refreshActions() {
+            actionList.removeAllViews()
+            actions.forEachIndexed { index, action ->
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(TextView(this).apply {
+                    text = "${index + 1}. ${action.label}"
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                })
+                row.addView(Button(this).apply {
+                    text = "Remove"
+                    setOnClickListener {
+                        actions.removeAt(index)
+                        refreshActions()
+                    }
+                })
+                actionList.addView(row)
+            }
+        }
+        refreshActions()
+        content.addView(Button(this).apply {
+            text = "Add action"
+            setOnClickListener {
+                if (actions.size >= 15) {
+                    showToast("A waypoint can have at most 15 onboard actions")
+                    return@setOnClickListener
+                }
+                val options = arrayOf("Stay", "Take photo", "Start recording", "Stop recording")
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Add waypoint action")
+                    .setItems(options) { _, selected ->
+                        if (selected == 0) {
+                            val durations = (1..6).map { "$it second(s)" }.toTypedArray()
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle("Stay duration")
+                                .setItems(durations) { _, duration ->
+                                    val seconds = duration + 1
+                                    actions.add(PlannedAction(WaypointActionType.STAY, seconds * 1000, "Stay $seconds s"))
+                                    refreshActions()
+                                }
+                                .setNegativeButton("Cancel", null)
+                                .show()
+                        } else {
+                            val type = when (selected) {
+                                1 -> WaypointActionType.START_TAKE_PHOTO
+                                2 -> WaypointActionType.START_RECORD
+                                else -> WaypointActionType.STOP_RECORD
+                            }
+                            actions.add(PlannedAction(type, 0, options[selected]))
+                            refreshActions()
+                        }
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        })
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Waypoint ${waypointIndex + 1}")
+            .setView(ScrollView(this).apply { addView(content) })
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val newAltitude = altitude.text.toString().toFloatOrNull()
+            val newSpeed = speed.text.toString().toFloatOrNull()
+            if (newAltitude == null || !newAltitude.isFinite() || newAltitude !in 5f..120f) {
+                altitude.error = "Enter an altitude from 5 to 120 m"
+            } else if (newSpeed == null || !newSpeed.isFinite() || newSpeed !in 1f..15f) {
+                speed.error = "Enter a speed from 1 to 15 m/s"
+            } else {
+                waypoint.altitude = newAltitude
+                waypoint.speed = newSpeed
+                waypoint.actions = actions.toList()
+                waypoint.frontLight = when (light.selectedItemPosition) {
                     1 -> LightState.OFF
                     2 -> LightState.ON
                     else -> null
                 }
-                marker.title = "WP ${waypointIndex + 1}" + when (frontLightActions[waypointIndex]) {
-                    LightState.OFF -> " - Light OFF"
-                    LightState.ON -> " - Light ON"
-                    null -> ""
-                }
-                mapView.invalidate()
                 dialog.dismiss()
-                showToast("Waypoint ${waypointIndex + 1} light action saved")
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
     }
+
+    private fun defaultAltitude(): Float =
+        etAltitude.text.toString().toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(5f, 120f) ?: 30f
+
+    private fun defaultSpeed(): Float =
+        etSpeed.text.toString().toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(1f, 15f) ?: 5f
 
     private fun uploadAndStartMission() {
         val op = getWaypointOperator()
@@ -358,14 +467,14 @@ class MainActivity : AppCompatActivity() {
             showToast("Tap the map to add at least 2 waypoints first.")
             return
         }
-        executedWaypointLightActions.clear()
-
-        val alt = etAltitude.text.toString().toFloatOrNull()?.coerceIn(5f, 120f) ?: 30f
-        val speed = etSpeed.text.toString().toFloatOrNull()?.coerceIn(1f, 15f) ?: 5f
+        val alt = defaultAltitude()
+        val speed = defaultSpeed()
+        val maxSpeed = maxOf(speed, waypoints.maxOf { it.speed ?: speed }, 2f)
+        val lightActions = waypoints.map { it.frontLight }
 
         val builder = WaypointMission.Builder()
             .autoFlightSpeed(speed)
-            .maxFlightSpeed(maxOf(speed, 2f).coerceAtMost(15f))
+            .maxFlightSpeed(maxSpeed)
             .flightPathMode(WaypointMissionFlightPathMode.NORMAL)
             .headingMode(WaypointMissionHeadingMode.AUTO)
             .finishedAction(
@@ -377,8 +486,17 @@ class MainActivity : AppCompatActivity() {
             )
             .gotoFirstWaypointMode(WaypointMissionGotoWaypointMode.SAFELY)
 
-        for (gp in waypoints) {
-            builder.addWaypoint(Waypoint(gp.latitude, gp.longitude, alt))
+        waypoints.forEachIndexed { index, planned ->
+            val waypoint = Waypoint(planned.point.latitude, planned.point.longitude, planned.altitude ?: alt)
+            planned.speed?.let { waypoint.speed = it }
+            if (planned.actions.isNotEmpty()) waypoint.actionTimeoutInSeconds = 180
+            planned.actions.forEach {
+                if (!waypoint.addAction(WaypointAction(it.type, it.parameter))) {
+                    showToast("Could not add an action to waypoint ${index + 1}")
+                    return
+                }
+            }
+            builder.addWaypoint(waypoint)
         }
 
         val mission = builder.build()
@@ -387,6 +505,7 @@ class MainActivity : AppCompatActivity() {
             showToast("Load failed: ${loadErr.description}")
             return
         }
+        uploadedFrontLightActions = lightActions
 
         tvMissionState.text = "Mission: Uploading to Mavic Pro..."
         op.uploadMission { uploadErr ->
@@ -509,7 +628,9 @@ class MainActivity : AppCompatActivity() {
                         tvMissionState.text =
                             "Flying -> WP ${progress.targetWaypointIndex + 1} (${event.currentState.name})"
                     }
-                    executeWaypointFrontLightAction(progress.targetWaypointIndex)
+                    if (progress.isWaypointReached) {
+                        executeWaypointFrontLightAction(progress.targetWaypointIndex)
+                    }
                 }
             }
 
@@ -581,7 +702,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun executeWaypointFrontLightAction(waypointIndex: Int) {
         if (!executedWaypointLightActions.add(waypointIndex)) return
-        val targetState = frontLightActions.getOrNull(waypointIndex) ?: return
+        val targetState = uploadedFrontLightActions.getOrNull(waypointIndex) ?: return
         val fc = getFlightController()
         if (fc == null) {
             runOnUiThread {
