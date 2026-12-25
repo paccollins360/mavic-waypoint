@@ -5,10 +5,10 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
-import android.preference.PreferenceManager
-import android.util.Log
 import android.os.Handler
 import android.os.Looper
+import android.preference.PreferenceManager
+import android.util.Log
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -71,6 +71,7 @@ class MainActivity : AppCompatActivity() {
     )
 
     private data class PlannedAction(val type: WaypointActionType, val parameter: Int, val label: String)
+    private data class FrontLightAction(val state: LightState, val delaySeconds: Int)
 
     private val waypoints = mutableListOf<PlannedWaypoint>()
     private val waypointMarkers = mutableListOf<Marker>()
@@ -78,11 +79,16 @@ class MainActivity : AppCompatActivity() {
     private var pathLine: Polyline? = null
     private var droneMarker: Marker? = null
     private val executedWaypointLightActions = mutableSetOf<Int>()
+    private val lightActionHandler = Handler(Looper.getMainLooper())
+    private val pendingLightActions = mutableMapOf<Int, Runnable>()
+    private var missionListener: WaypointMissionOperatorListener? = null
+    private var listenerOperator: WaypointMissionOperator? = null
 
     private var droneLat = 0.0
     private var droneLng = 0.0
     private var batteryPercent = -1
     private var isPaused = false
+    private var isMissionExecuting = false
     private var isSimulatorOn = false
     private var isMapExpanded = false
 
@@ -98,7 +104,6 @@ class MainActivity : AppCompatActivity() {
         override fun onProductConnected() {
             attachTelemetryListeners()
         }
-    private data class FrontLightAction(val state: LightState, val delaySeconds: Int)
 
         override fun onComponentChanged() {
             attachTelemetryListeners()
@@ -106,16 +111,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val permissionLauncher = registerForActivityResult(
-    private val lightActionHandler = Handler(Looper.getMainLooper())
-    private val pendingLightActions = mutableMapOf<Int, Runnable>()
-    private var missionListener: WaypointMissionOperatorListener? = null
-    private var listenerOperator: WaypointMissionOperator? = null
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         if (requiredPermissions.all {
                 ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
             }) {
-    private var isMissionExecuting = false
             registerDjiSdk()
         } else {
             tvConnectionStatus.text = "Permissions denied — grant access to connect to DJI"
@@ -241,6 +241,7 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         if (err == null) {
                             isPaused = true
+                            cancelPendingLightActions("mission paused")
                             btnPause.text = "Resume"
                             showToast("Mission Paused")
                         } else {
@@ -268,6 +269,10 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     isPaused = false
                     btnPause.text = "Pause"
+                    if (err == null) {
+                        cancelPendingLightActions("mission stopped")
+                        isMissionExecuting = false
+                    }
                     showToast(if (err == null) "Mission Stopped" else "Stop error: ${err.description}")
                 }
             }
@@ -374,6 +379,13 @@ class MainActivity : AppCompatActivity() {
             })
         }
         content.addView(light)
+        label("Light delay after reported arrival (seconds, 0–90)")
+        val lightDelay = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(waypoint.lightDelaySeconds.toString())
+        }
+        content.addView(lightDelay)
+        label("To approximate a light change after a stay, set the delay to the stay duration. Timing and order are not guaranteed.")
         label("Onboard actions (in order)")
         val actionList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(actionList)
@@ -413,7 +425,6 @@ class MainActivity : AppCompatActivity() {
                                 .setTitle("Stay duration")
                                 .setItems(durations) { _, duration ->
                                     val seconds = duration + 1
-                            cancelPendingLightActions("mission paused")
                                     actions.add(PlannedAction(WaypointActionType.STAY, seconds * 1000, "Stay $seconds s"))
                                     refreshActions()
                                 }
@@ -441,16 +452,15 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cancel", null)
             .show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                    if (err == null) {
-                        cancelPendingLightActions("mission stopped")
-                        isMissionExecuting = false
-                    }
             val newAltitude = altitude.text.toString().toFloatOrNull()
             val newSpeed = speed.text.toString().toFloatOrNull()
+            val newLightDelay = lightDelay.text.toString().toIntOrNull()
             if (newAltitude == null || !newAltitude.isFinite() || newAltitude !in 5f..120f) {
                 altitude.error = "Enter an altitude from 5 to 120 m"
             } else if (newSpeed == null || !newSpeed.isFinite() || newSpeed !in 1f..15f) {
                 speed.error = "Enter a speed from 1 to 15 m/s"
+            } else if (light.selectedItemPosition != 0 && (newLightDelay == null || newLightDelay !in 0..90)) {
+                lightDelay.error = "Enter a delay from 0 to 90 seconds"
             } else {
                 waypoint.altitude = newAltitude
                 waypoint.speed = newSpeed
@@ -460,6 +470,7 @@ class MainActivity : AppCompatActivity() {
                     2 -> LightState.ON
                     else -> null
                 }
+                waypoint.lightDelaySeconds = newLightDelay?.takeIf { it in 0..90 } ?: 0
                 dialog.dismiss()
             }
         }
@@ -555,13 +566,6 @@ class MainActivity : AppCompatActivity() {
         }
         val sim = fc.simulator ?: return
         if (!isSimulatorOn) {
-        label("Light delay after reported arrival (seconds, 0–90)")
-        val lightDelay = EditText(this).apply {
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setText(waypoint.lightDelaySeconds.toString())
-        }
-        content.addView(lightDelay)
-        label("To approximate a light change after a stay, set the delay to the stay duration. Timing and order are not guaranteed.")
             val startLat = if (isValidLatLng(droneLat, droneLng)) droneLat else 34.0007
             val startLng = if (isValidLatLng(droneLat, droneLng)) droneLng else -81.0348
             val data = InitializationData.createInstance(
@@ -630,15 +634,12 @@ class MainActivity : AppCompatActivity() {
         tvConnectionStatus.text =
             "DJI SDK error: ${error.message ?: error::class.java.simpleName} ($loaderStatus)"
     }
-            val newLightDelay = lightDelay.text.toString().toIntOrNull()
 
     private fun attachMissionListener() {
         val operator = getWaypointOperator() ?: return
         missionListener?.let { listenerOperator?.removeListener(it) }
         val listener = object : WaypointMissionOperatorListener {
             override fun onDownloadUpdate(event: WaypointMissionDownloadEvent) {}
-            } else if (light.selectedItemPosition != 0 && (newLightDelay == null || newLightDelay !in 0..90)) {
-                lightDelay.error = "Enter a delay from 0 to 90 seconds"
             override fun onUploadUpdate(event: WaypointMissionUploadEvent) {
                 val progress = event.progress
                 if (progress != null) {
@@ -648,12 +649,14 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-                waypoint.lightDelaySeconds = newLightDelay?.takeIf { it in 0..90 } ?: 0
 
             override fun onExecutionUpdate(event: WaypointMissionExecutionEvent) {
                 val progress = event.progress
                 if (progress != null) {
+                    val waypointIndex = progress.targetWaypointIndex
+                    val reached = progress.isWaypointReached
                     runOnUiThread {
+                        if (isDestroyed) return@runOnUiThread
                         tvMissionState.text =
                             "Flying -> WP ${waypointIndex + 1} (${event.currentState.name})"
                         if (reached && isMissionExecuting && !isPaused) {
@@ -675,6 +678,9 @@ class MainActivity : AppCompatActivity() {
 
             override fun onExecutionFinish(error: DJIError?) {
                 runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    cancelPendingLightActions("mission ended")
+                    isMissionExecuting = false
                     isPaused = false
                     btnPause.text = "Pause"
                     tvMissionState.text = if (error == null) {
@@ -684,7 +690,10 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-        })
+        }
+        missionListener = listener
+        listenerOperator = operator
+        operator.addListener(listener)
     }
 
     private fun attachTelemetryListeners() {
@@ -790,10 +799,7 @@ class MainActivity : AppCompatActivity() {
                     showToast("WP ${waypointIndex + 1}: light action failed: ${error.description}")
                 }
             }
-        }
-        missionListener = listener
-        listenerOperator = operator
-        operator.addListener(listener)
+        })
     }
 
     private fun getWaypointOperator(): WaypointMissionOperator? {
@@ -819,16 +825,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        isMissionExecuting = false
+        missionListener?.let { listenerOperator?.removeListener(it) }
+        cancelPendingLightActions("screen closed")
         (application as MApplication).removeSdkListener(sdkListener)
         super.onDestroy()
     }
 }
-                    val waypointIndex = progress.targetWaypointIndex
-                    val reached = progress.isWaypointReached
-                        if (isDestroyed) return@runOnUiThread
-                    if (isDestroyed) return@runOnUiThread
-                    cancelPendingLightActions("mission ended")
-                    isMissionExecuting = false
-        isMissionExecuting = false
-        missionListener?.let { listenerOperator?.removeListener(it) }
-        cancelPendingLightActions("screen closed")
