@@ -51,8 +51,13 @@ Do not embed a GitHub personal access token in the Android app; APK contents are
 2. Power on your **Mavic Pro** and remote controller, and connect your phone to the controller.
 3. Keep the phone on Wi-Fi or cellular data the very first time so DJI can activate the SDK key.
 4. Wait until the top bar reads `Connected: Mavic Pro`.
-5. **Indoors test:** Tap **Sim: ON**, drop 2–3 waypoints on the map, and tap **Upload & Fly** — the app will fly virtually with **no propellers spinning**.
+5. **Simulator test:** Remove the propellers, tap **Options → Sim: OFF**, and confirm it changes to **Sim: ON**. Drop 2–3 waypoints, tap **Upload & Fly**, and review the confirmation before starting.
 6. **Real outdoor flight:** Flip controller to **P-mode**, stay in an open field within line of sight, set a safe altitude (e.g., 30 m), and keep a thumb on the controller's **Pause / Sport** switch for instant manual takeover.
+
+## Planning a mission
+Tap the map to add waypoints; tap a waypoint marker to add or remove actions, or delete that waypoint. Actions execute in the order shown. DJI documents stay, photo, start/stop recording, aircraft rotation, and gimbal pitch. Other listed actions are experimental: DJI does not document their parameters or guarantee their behavior, and camera/aircraft support varies. Verify them in a safe simulator test before flight.
+
+The route bar shows waypoint count, approximate distance, and action count. Tap **Options** for altitude, speed, end-of-mission behavior, map centering, clearing the route, and simulator controls. Closing Options enlarges the map; Pause, Stop, and Return-to-Home remain visible. Mission edits apply to the next upload.
 
 
 ---

@@ -2,16 +2,16 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="#121212">
+    android:background="#121212"
+    android:orientation="vertical">
 
-    <!-- Top Status & Telemetry Bar -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
         android:background="#1E1E1E"
-        android:padding="10dp">
+        android:orientation="vertical"
+        android:paddingHorizontal="8dp"
+        android:paddingVertical="4dp">
 
         <TextView
             android:id="@+id/tvConnectionStatus"
@@ -19,182 +19,173 @@
             android:layout_height="wrap_content"
             android:text="Status: Initializing DJI SDK..."
             android:textColor="#FFFFFF"
-            android:textStyle="bold"
-            android:textSize="14sp" />
+            android:textSize="13sp"
+            android:textStyle="bold" />
 
         <TextView
             android:id="@+id/tvTelemetry"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="Bat: --%  |  Sats: --  |  Alt: -- m  |  Spd: -- m/s"
-            android:textColor="#BBBBBB"
+            android:text="Battery: --  |  GPS: --  |  Altitude: --  |  Speed: --"
+            android:textColor="#FFFFFF"
             android:textSize="12sp" />
 
         <TextView
             android:id="@+id/tvMissionState"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="Mission: Tap the map to add waypoints (min 2)"
-            android:textColor="#64B5F6"
+            android:text="Mission: Tap map to add waypoints"
+            android:textColor="#90CAF9"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/tvRouteStats"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Route: 0 waypoints"
+            android:textColor="#FFFFFF"
             android:textSize="12sp" />
     </LinearLayout>
 
-    <!-- Full-screen OpenStreetMap -->
     <org.osmdroid.views.MapView
         android:id="@+id/mapView"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1" />
 
-    <!-- Bottom Controls Panel -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
         android:background="#1E1E1E"
-        android:padding="10dp">
+        android:orientation="vertical"
+        android:paddingHorizontal="6dp">
 
-        <!-- Altitude & Speed Controls -->
-        <LinearLayout
+        <HorizontalScrollView
+            android:id="@+id/settingsPanel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
+            android:fillViewport="true"
+            android:visibility="gone">
 
-            <TextView
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Alt (m):"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-            <EditText
-                android:id="@+id/etAltitude"
-                android:layout_width="58dp"
-                android:layout_height="wrap_content"
-                android:inputType="numberDecimal"
-                android:text="30"
-                android:textColor="#FFFFFF"
-                android:backgroundTint="#64B5F6"
-                android:textSize="13sp"
-                android:gravity="center" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Alt (m)"
+                    android:textColor="#FFFFFF" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
-                android:text="Speed (m/s):"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp" />
+                <EditText
+                    android:id="@+id/etAltitude"
+                    android:layout_width="64dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="Mission altitude in meters"
+                    android:gravity="center"
+                    android:inputType="numberDecimal"
+                    android:singleLine="true"
+                    android:text="30"
+                    android:textColor="#FFFFFF" />
 
-            <EditText
-                android:id="@+id/etSpeed"
-                android:layout_width="58dp"
-                android:layout_height="wrap_content"
-                android:inputType="numberDecimal"
-                android:text="5"
-                android:textColor="#FFFFFF"
-                android:backgroundTint="#64B5F6"
-                android:textSize="13sp"
-                android:gravity="center" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Speed (m/s)"
+                    android:textColor="#FFFFFF" />
 
-            <Space
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1" />
+                <EditText
+                    android:id="@+id/etSpeed"
+                    android:layout_width="64dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="Mission speed in meters per second"
+                    android:gravity="center"
+                    android:inputType="numberDecimal"
+                    android:singleLine="true"
+                    android:text="5"
+                    android:textColor="#FFFFFF" />
+
+                <Button
+                    android:id="@+id/btnFinishAction"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:text="Finish: RTH"
+                    android:textAllCaps="false" />
+
+                <Button
+                    android:id="@+id/btnLocate"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:text="Center drone"
+                    android:textAllCaps="false" />
+
+                <Button
+                    android:id="@+id/btnClear"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:text="Clear map"
+                    android:textAllCaps="false" />
+
+                <Button
+                    android:id="@+id/btnSimulator"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:text="Sim: OFF"
+                    android:textAllCaps="false" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:orientation="horizontal">
 
             <Button
-                android:id="@+id/btnLocate"
-                android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:text="Center"
-                android:textSize="11sp"
-                android:backgroundTint="#37474F"
-                android:textColor="#FFFFFF" />
-        </LinearLayout>
-
-        <!-- Primary Mission Buttons -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:layout_marginTop="6dp">
+                android:id="@+id/btnSettings"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:text="Options"
+                android:textAllCaps="false" />
 
             <Button
                 android:id="@+id/btnStart"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="match_parent"
                 android:layout_weight="1.3"
-                android:text="Upload &amp; Fly"
-                android:textSize="12sp"
                 android:backgroundTint="#2E7D32"
-                android:textColor="#FFFFFF" />
+                android:text="Upload &amp; Fly"
+                android:textAllCaps="false" />
 
             <Button
                 android:id="@+id/btnPause"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:layout_marginStart="6dp"
-                android:text="Pause"
-                android:textSize="12sp"
                 android:backgroundTint="#F9A825"
+                android:text="Pause"
+                android:textAllCaps="false"
                 android:textColor="#000000" />
 
             <Button
                 android:id="@+id/btnStop"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:layout_marginStart="6dp"
-                android:text="Stop"
-                android:textSize="12sp"
                 android:backgroundTint="#C62828"
-                android:textColor="#FFFFFF" />
-        </LinearLayout>
-
-        <!-- Secondary Safety & Helper Buttons -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:layout_marginTop="6dp">
-
-            <Button
-                android:id="@+id/btnClear"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
-                android:text="Clear Map"
-                android:textSize="11sp"
-                android:backgroundTint="#455A64"
-                android:textColor="#FFFFFF" />
-
-            <Button
-                android:id="@+id/btnSimulator"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
-                android:layout_marginStart="6dp"
-                android:text="Sim: OFF"
-                android:textSize="11sp"
-                android:backgroundTint="#5E35B1"
-                android:textColor="#FFFFFF" />
+                android:text="Stop"
+                android:textAllCaps="false" />
 
             <Button
                 android:id="@+id/btnRth"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:layout_marginStart="6dp"
-                android:text="RTH"
-                android:textSize="11sp"
                 android:backgroundTint="#D84315"
-                android:textColor="#FFFFFF" />
+                android:text="RTH"
+                android:textAllCaps="false" />
         </LinearLayout>
-
     </LinearLayout>
-
 </LinearLayout>
