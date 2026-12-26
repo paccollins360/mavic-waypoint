@@ -12,9 +12,20 @@ internal enum class FlightWarningKind { BATTERY, SATELLITES }
 
 internal data class FlightWarning(val kind: FlightWarningKind, val message: String)
 
+internal enum class MapSource(val label: String) {
+    STREET("Street"),
+    USGS("USGS imagery (US)"),
+    MAPBOX("Mapbox satellite");
+
+    companion object {
+        fun fromPreferences(name: String?, legacySatellite: Boolean): MapSource =
+            values().find { it.name == name } ?: if (legacySatellite) USGS else STREET
+    }
+}
+
 internal data class FlightDisplaySettings(
     val units: DisplayUnits = DisplayUnits.METRIC_MS,
-    val satelliteMap: Boolean = false,
+    val mapSource: MapSource = MapSource.STREET,
     val autoZoom: Boolean = false,
     val safeRadiusMeters: Float = 500f,
     val showHomeOrientation: Boolean = false,
@@ -54,7 +65,7 @@ internal data class FlightDisplaySettings(
     fun save(context: Context) {
         context.getSharedPreferences("flight_display", Context.MODE_PRIVATE).edit()
             .putString("units", units.name)
-            .putBoolean("satellite_map", satelliteMap)
+            .putString("map_source", mapSource.name)
             .putBoolean("auto_zoom", autoZoom)
             .putFloat("safe_radius_meters", safeRadiusMeters)
             .putBoolean("home_orientation", showHomeOrientation)
@@ -75,7 +86,9 @@ internal data class FlightDisplaySettings(
             return FlightDisplaySettings(
                 units = DisplayUnits.values().find { it.name == prefs.getString("units", null) }
                     ?: DisplayUnits.METRIC_MS,
-                satelliteMap = prefs.getBoolean("satellite_map", false),
+                mapSource = MapSource.fromPreferences(
+                    prefs.getString("map_source", null), prefs.getBoolean("satellite_map", false)
+                ),
                 autoZoom = prefs.getBoolean("auto_zoom", false),
                 safeRadiusMeters = prefs.getFloat("safe_radius_meters", 500f),
                 showHomeOrientation = prefs.getBoolean("home_orientation", false),

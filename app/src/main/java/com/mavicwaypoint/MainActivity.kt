@@ -1,13 +1,20 @@
 package com.mavicwaypoint
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.preference.PreferenceManager
 import android.speech.tts.TextToSpeech
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.method.LinkMovementMethod
+import android.text.style.ClickableSpan
 import android.util.Log
 import android.view.View
 import android.widget.AdapterView
@@ -15,6 +22,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CompoundButton
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
@@ -70,6 +78,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnPause: Button
     private lateinit var btnSimulator: Button
     private lateinit var tvMapAttribution: TextView
+    private lateinit var ivMapboxLogo: ImageView
     private lateinit var tvFlightWarning: TextView
     private lateinit var displaySettings: FlightDisplaySettings
     private var speech: TextToSpeech? = null
@@ -215,6 +224,7 @@ class MainActivity : AppCompatActivity() {
         btnPause = findViewById(R.id.btnPause)
         btnSimulator = findViewById(R.id.btnSimulator)
         tvMapAttribution = findViewById(R.id.tvMapAttribution)
+        ivMapboxLogo = findViewById(R.id.ivMapboxLogo)
         tvFlightWarning = findViewById(R.id.tvFlightWarning)
         displaySettings = FlightDisplaySettings.load(this)
 
@@ -252,7 +262,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyMapSource() {
-        if (displaySettings.satelliteMap) {
+        ivMapboxLogo.visibility = View.GONE
+        tvMapAttribution.movementMethod = null
+        if (displaySettings.mapSource == MapSource.USGS) {
             val imagery = object : XYTileSource(
                 "USGSImagery", 0, 16, 256, ".jpg",
                 arrayOf("https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/")
@@ -262,11 +274,54 @@ class MainActivity : AppCompatActivity() {
             }
             mapView.setTileSource(imagery)
             tvMapAttribution.text = "Imagery: USGS The National Map"
+        } else if (displaySettings.mapSource == MapSource.MAPBOX) {
+            val token = getSharedPreferences("mapbox", MODE_PRIVATE).getString("public_token", "").orEmpty()
+            if (token.isBlank()) {
+                mapView.setTileSource(TileSourceFactory.MAPNIK)
+                tvMapAttribution.text = "\u00a9 OpenStreetMap contributors"
+                showToast("Enter your Mapbox public token in Settings to use satellite imagery")
+                return
+            }
+            val imagery = object : XYTileSource(
+                "MapboxSatellite", 0, 22, 256, ".jpg",
+                arrayOf("https://api.mapbox.com/v4/mapbox.satellite/")
+            ) {
+                override fun getTileURLString(index: Long): String =
+                    mapboxTileUrl(token, MapTileIndex.getZoom(index), MapTileIndex.getX(index), MapTileIndex.getY(index))
+            }
+            mapView.setTileSource(imagery)
+            ivMapboxLogo.visibility = View.VISIBLE
+            ivMapboxLogo.setOnClickListener { openMapLink("https://www.mapbox.com/") }
+            val attribution = SpannableString("\u00a9 Mapbox | \u00a9 OpenStreetMap | \u00a9 Maxar | Improve this map")
+            fun link(label: String, url: () -> String) {
+                val start = attribution.indexOf(label)
+                attribution.setSpan(object : ClickableSpan() {
+                    override fun onClick(widget: View) = openMapLink(url())
+                }, start, start + label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            link("\u00a9 Mapbox") { "https://www.mapbox.com/" }
+            link("\u00a9 OpenStreetMap") { "https://www.openstreetmap.org/copyright" }
+            link("\u00a9 Maxar") { "https://www.maxar.com/" }
+            link("Improve this map") {
+                val center = mapView.mapCenter
+                "https://apps.mapbox.com/feedback/#/${center.longitude}/${center.latitude}/${mapView.zoomLevelDouble}"
+            }
+            tvMapAttribution.text = attribution
+            tvMapAttribution.movementMethod = LinkMovementMethod.getInstance()
+            tvMapAttribution.setLinkTextColor(Color.WHITE)
         } else {
             mapView.setTileSource(TileSourceFactory.MAPNIK)
             tvMapAttribution.text = "\u00a9 OpenStreetMap contributors"
         }
         mapView.invalidate()
+    }
+
+    private fun openMapLink(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (error: ActivityNotFoundException) {
+            showToast("No browser available to open map attribution")
+        }
     }
 
     private fun updateHomeOverlays() {
@@ -575,7 +630,14 @@ class MainActivity : AppCompatActivity() {
         fun toggle(checked: Boolean): CompoundButton = Switch(this).apply { isChecked = checked }
 
         val units = choice(DisplayUnits.values().map { it.label }, displaySettings.units.ordinal)
-        val mapType = choice(listOf("Street", "USGS imagery (US)"), if (displaySettings.satelliteMap) 1 else 0)
+        val mapType = choice(MapSource.values().map { it.label }, displaySettings.mapSource.ordinal)
+        val storedToken = getSharedPreferences("mapbox", MODE_PRIVATE).getString("public_token", "").orEmpty()
+        val mapboxToken = EditText(this).apply {
+            hint = if (storedToken.isEmpty()) "Public token (pk...)" else "Saved (leave blank to keep)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine()
+            layoutParams = LinearLayout.LayoutParams((220 * resources.displayMetrics.density).toInt(), -2)
+        }
         val autoZoom = toggle(displaySettings.autoZoom)
         val radius = number(String.format(Locale.US, "%.1f", displaySettings.distance(displaySettings.safeRadiusMeters.toDouble())), true)
         val orientation = toggle(displaySettings.showHomeOrientation)
@@ -589,6 +651,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
         })
         settingRow(general, "Map type", mapType)
+        settingRow(general, "Mapbox public token", mapboxToken)
         settingRow(general, "Map auto zoom", autoZoom)
         val radiusLabel = settingRow(general, "Map safe-area radius (${displaySettings.distanceUnit})", radius)
         var previousUnits = displaySettings.units
@@ -659,6 +722,9 @@ class MainActivity : AppCompatActivity() {
             val newInterval = interval.text.toString().toIntOrNull()
             val newBattery = battery.text.toString().toIntOrNull()
             val newSatellites = satellites.text.toString().toIntOrNull()
+            val selectedMap = MapSource.values()[mapType.selectedItemPosition]
+            val enteredToken = mapboxToken.text.toString().trim()
+            val effectiveToken = enteredToken.ifEmpty { storedToken }
             if (newAltitude == null || !newAltitude.isFinite() || newAltitude !in 5f..120f) {
                 selectTab(true)
                 altitude.error = "Enter 5-120 m"
@@ -677,12 +743,20 @@ class MainActivity : AppCompatActivity() {
             } else if (newSatellites == null || newSatellites !in 1..30) {
                 selectTab(false)
                 satellites.error = "Enter 1-30 satellites"
+            } else if ((enteredToken.isNotEmpty() || selectedMap == MapSource.MAPBOX) &&
+                !isMapboxPublicToken(effectiveToken)) {
+                selectTab(true)
+                mapboxToken.error = "Enter a Mapbox public token starting with pk."
             } else {
+                if (enteredToken.isNotEmpty()) {
+                    getSharedPreferences("mapbox", MODE_PRIVATE).edit()
+                        .putString("public_token", enteredToken).apply()
+                }
                 etAltitude.setText(newAltitude.toString())
                 etSpeed.setText(newSpeed.toString())
                 spFinishAction.setSelection(finish.selectedItemPosition)
                 displaySettings = selectedSettings.copy(
-                    satelliteMap = mapType.selectedItemPosition == 1,
+                    mapSource = selectedMap,
                     autoZoom = autoZoom.isChecked,
                     safeRadiusMeters = radiusMeters.toFloat(),
                     showHomeOrientation = orientation.isChecked,

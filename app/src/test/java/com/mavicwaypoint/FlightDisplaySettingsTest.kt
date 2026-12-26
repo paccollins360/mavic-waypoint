@@ -1,10 +1,31 @@
 package com.mavicwaypoint
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FlightDisplaySettingsTest {
+    @Test
+    fun mapboxTileUrlUsesXyzCoordinatesAndPublicToken() {
+        assertEquals(
+            "https://api.mapbox.com/v4/mapbox.satellite/12/123/456.jpg?access_token=pk.example_token",
+            mapboxTileUrl("pk.example_token", 12, 123, 456)
+        )
+        assertTrue(isMapboxPublicToken("pk.example_token"))
+        assertFalse(isMapboxPublicToken("sk.example"))
+        assertFalse(isMapboxPublicToken("pk."))
+        assertFalse(isMapboxPublicToken("pk.token?extra=1"))
+    }
+
+    @Test
+    fun mapSourcePreservesExistingPreferences() {
+        assertEquals(MapSource.STREET, MapSource.fromPreferences(null, false))
+        assertEquals(MapSource.USGS, MapSource.fromPreferences(null, true))
+        assertEquals(MapSource.MAPBOX, MapSource.fromPreferences("MAPBOX", true))
+        assertEquals(MapSource.STREET, MapSource.fromPreferences("STREET", true))
+    }
+
     @Test
     fun convertsDistanceAndSpeedForSelectedUnits() {
         val imperial = FlightDisplaySettings(units = DisplayUnits.IMPERIAL)
