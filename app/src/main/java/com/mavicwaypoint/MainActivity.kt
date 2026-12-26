@@ -12,6 +12,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
@@ -201,6 +202,31 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupButtons() {
+        findViewById<Button>(R.id.btnSettings).setOnClickListener {
+            showSettingsDialog()
+        }
+
+        findViewById<Button>(R.id.btnMenu).setOnClickListener { anchor ->
+            PopupMenu(this, anchor).apply {
+                menu.add("Center aircraft")
+                menu.add("Clear waypoints")
+                menu.add(if (isMapExpanded) "Show controls" else "Map only")
+                menu.add("Toggle simulator")
+                menu.add("Return to home")
+                setOnMenuItemClickListener { item ->
+                    when (item.title) {
+                        "Center aircraft" -> findViewById<Button>(R.id.btnLocate).performClick()
+                        "Clear waypoints" -> clearWaypoints()
+                        "Map only", "Show controls" -> btnToggleMap.performClick()
+                        "Toggle simulator" -> toggleSimulator()
+                        "Return to home" -> findViewById<Button>(R.id.btnRth).performClick()
+                    }
+                    true
+                }
+                show()
+            }
+        }
+
         btnToggleMap.setOnClickListener {
             isMapExpanded = !isMapExpanded
             val panelVisibility = if (isMapExpanded) View.GONE else View.VISIBLE
@@ -282,6 +308,95 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     showToast(if (err == null) "Returning Home!" else "RTH error: ${err.description}")
                 }
+            }
+        }
+    }
+
+    private fun showSettingsDialog() {
+        val padding = (18 * resources.displayMetrics.density).toInt()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padding, padding / 2, padding, padding)
+            setBackgroundColor(Color.parseColor("#171C22"))
+        }
+
+        val tabs = TextView(this).apply {
+            text = "GENERAL     CAMERA     AIRCRAFT     SPEECH     KEYS"
+            setTextColor(Color.parseColor("#D7DEE5"))
+            textSize = 12f
+            setPadding(0, 0, 0, padding / 2)
+        }
+        content.addView(tabs)
+
+        fun settingRow(label: String, field: View): LinearLayout {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, padding / 3, 0, padding / 3)
+            }
+            row.addView(TextView(this).apply {
+                text = label
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            })
+            row.addView(field)
+            return row
+        }
+
+        val altitude = EditText(this).apply {
+            setText(etAltitude.text)
+            setTextColor(Color.WHITE)
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            layoutParams = LinearLayout.LayoutParams((82 * resources.displayMetrics.density).toInt(), -2)
+        }
+        val speed = EditText(this).apply {
+            setText(etSpeed.text)
+            setTextColor(Color.WHITE)
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            layoutParams = LinearLayout.LayoutParams((82 * resources.displayMetrics.density).toInt(), -2)
+        }
+        val finish = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                resources.getStringArray(R.array.mission_finish_actions).toList()
+            )
+            setSelection(spFinishAction.selectedItemPosition)
+        }
+
+        content.addView(settingRow("Default altitude (20-500 m)", altitude))
+        content.addView(settingRow("Default speed (1-15 m/s)", speed))
+        content.addView(settingRow("Mission completion", finish))
+        content.addView(TextView(this).apply {
+            text = "Dynamic homepoint and flight logging are controlled by the aircraft connection."
+            setTextColor(Color.parseColor("#9BA6B2"))
+            textSize = 12f
+            setPadding(0, padding / 2, 0, 0)
+        })
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("SETTINGS")
+            .setView(content)
+            .setPositiveButton("SAVE", null)
+            .setNegativeButton("CLOSE", null)
+            .show()
+
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val newAltitude = altitude.text.toString().toFloatOrNull()
+            val newSpeed = speed.text.toString().toFloatOrNull()
+            if (newAltitude == null || newAltitude !in 20f..500f) {
+                altitude.error = "Enter 20-500 m"
+            } else if (newSpeed == null || newSpeed !in 1f..15f) {
+                speed.error = "Enter 1-15 m/s"
+            } else {
+                etAltitude.setText(newAltitude.toString())
+                etSpeed.setText(newSpeed.toString())
+                spFinishAction.setSelection(finish.selectedItemPosition)
+                dialog.dismiss()
+                showToast("Settings saved")
             }
         }
     }

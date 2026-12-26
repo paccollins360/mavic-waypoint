@@ -4,5 +4,11 @@
         <item name="colorPrimaryVariant">#1557B0</item>
         <item name="colorOnPrimary">#FFFFFF</item>
         <item name="android:statusBarColor">#121212</item>
+        <item name="android:navigationBarColor">#121212</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorAccent">#29B6F6</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
     </style>
 </resources>
