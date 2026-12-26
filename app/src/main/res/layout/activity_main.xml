@@ -235,13 +235,24 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|start"
-        android:layout_marginStart="72dp"
+        android:layout_marginStart="100dp"
         android:layout_marginBottom="94dp"
         android:padding="7dp"
         android:text="Tap the map to add waypoints"
         android:textColor="#FFFFFF"
         android:textSize="11sp"
         android:background="#C821262D" />
+
+    <ImageView
+        android:id="@+id/ivMapboxLogo"
+        android:layout_width="85dp"
+        android:layout_height="21dp"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="4dp"
+        android:layout_marginBottom="90dp"
+        android:contentDescription="Mapbox"
+        android:src="@drawable/mapbox_logo_icon"
+        android:visibility="gone" />
 
     <TextView
         android:id="@+id/tvMapAttribution"

@@ -6,7 +6,11 @@ No Google Maps API key or credit card is required—only one free **DJI App Key*
 
 ## Map and speech settings
 
-Open **Settings** for General and Speech options. The map can use OpenStreetMap streets or USGS National Map aerial imagery (United States coverage; internet access required). Auto zoom periodically fits the aircraft and its reported home point. The safe-area radius draws an informational circle around the reported home point; **it does not prevent flight or replace DJI's safety limits**. Home orientation draws a line between the aircraft and home. Both need a valid home point from the aircraft.
+Open **Settings** for General and Speech options. The map can use OpenStreetMap streets, USGS National Map aerial imagery (United States coverage), or Mapbox satellite imagery. To use Mapbox, select **Mapbox satellite**, enter your Mapbox **public** (`pk.`) token in **Mapbox public token**, and save. The token is stored in the app's private preferences on the device, not in the repository; paste it again to replace it. Mapbox usage is subject to its account limits, pricing and terms. All map sources require internet for uncached tiles.
+
+Auto zoom periodically fits the aircraft and its reported home point. The safe-area radius draws an informational circle around the reported home point; **it does not prevent flight or replace DJI's safety limits**. Home orientation draws a line between the aircraft and home. Both need a valid home point from the aircraft.
+
+The Mapbox logo in `app/src/main/res/drawable-xhdpi/mapbox_logo_icon.png` is from [Mapbox Maps SDK for Android](https://github.com/mapbox/mapbox-maps-android) and is subject to the [Mapbox terms of service](https://www.mapbox.com/legal/tos/).
 
 Units affect displayed telemetry, the radius, and speech; mission altitude and speed inputs remain in meters and m/s. Optional spoken feedback and battery/satellite warnings use Android text-to-speech while the app is in the foreground. Warnings are also shown on screen. They depend on current aircraft telemetry and are not a substitute for the aircraft's own alerts. Test them with your device and simulator before flight.
 
