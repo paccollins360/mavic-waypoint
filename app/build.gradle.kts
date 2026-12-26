@@ -113,4 +113,6 @@ dependencies {
     compileOnly("com.dji:dji-sdk-provided:4.18")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
+
+    testImplementation("junit:junit:4.13.2")
 }

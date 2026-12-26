@@ -5,16 +5,21 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.preference.PreferenceManager
+import android.speech.tts.TextToSpeech
 import android.util.Log
 import android.view.View
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.Spinner
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,11 +44,16 @@ import dji.sdk.sdkmanager.DJISDKManager
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.tileprovider.tilesource.XYTileSource
+import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
+import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -59,6 +69,24 @@ class MainActivity : AppCompatActivity() {
     private lateinit var spFinishAction: Spinner
     private lateinit var btnPause: Button
     private lateinit var btnSimulator: Button
+    private lateinit var tvMapAttribution: TextView
+    private lateinit var tvFlightWarning: TextView
+    private lateinit var displaySettings: FlightDisplaySettings
+    private var speech: TextToSpeech? = null
+    private var speechReady = false
+    private var activityVisible = false
+    private var lastSpeechAt = 0L
+    private var lastWarningAt = 0L
+    private var lastWarningKinds = emptySet<FlightWarningKind>()
+    private var lastAutoZoomAt = 0L
+    private var safeArea: Polygon? = null
+    private var homeLine: Polyline? = null
+    private var homePoint: GeoPoint? = null
+    private var lastHomePoint: GeoPoint? = null
+    private var lastPosition: GeoPoint? = null
+    private var lastAltitude: Double? = null
+    private var lastSpeed: Double? = null
+    private var lastSatelliteCount: Int? = null
 
     private data class PlannedWaypoint(
         val point: GeoPoint,
@@ -87,6 +115,25 @@ class MainActivity : AppCompatActivity() {
     private val sdkListener = object : MApplication.SdkListener {
         override fun onStatus(message: String) {
             tvConnectionStatus.text = message
+            if (message == "Aircraft disconnected") {
+                batteryPercent = -1
+                homePoint = null
+                lastPosition = null
+                lastAltitude = null
+                lastSpeed = null
+                lastSatelliteCount = null
+                lastWarningAt = 0L
+                lastWarningKinds = emptySet()
+                lastSpeechAt = 0L
+                speech?.stop()
+                droneLat = 0.0
+                droneLng = 0.0
+                droneMarker?.let { mapView.overlays.remove(it) }
+                droneMarker = null
+                updateHomeOverlays()
+                tvFlightWarning.visibility = View.GONE
+                tvTelemetry.text = "Aircraft disconnected"
+            }
         }
 
         override fun onSdkRegistered() {
@@ -167,6 +214,9 @@ class MainActivity : AppCompatActivity() {
         spFinishAction = findViewById(R.id.spFinishAction)
         btnPause = findViewById(R.id.btnPause)
         btnSimulator = findViewById(R.id.btnSimulator)
+        tvMapAttribution = findViewById(R.id.tvMapAttribution)
+        tvFlightWarning = findViewById(R.id.tvFlightWarning)
+        displaySettings = FlightDisplaySettings.load(this)
 
         setupMap()
         setupButtons()
@@ -182,7 +232,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupMap() {
-        mapView.setTileSource(TileSourceFactory.MAPNIK)
+        applyMapSource()
         mapView.setMultiTouchControls(true)
         mapView.controller.setZoom(16.0)
         // Default center (updates automatically once drone GPS locks)
@@ -199,6 +249,147 @@ class MainActivity : AppCompatActivity() {
             }
         }
         mapView.overlays.add(0, MapEventsOverlay(eventsReceiver))
+    }
+
+    private fun applyMapSource() {
+        if (displaySettings.satelliteMap) {
+            val imagery = object : XYTileSource(
+                "USGSImagery", 0, 16, 256, ".jpg",
+                arrayOf("https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/")
+            ) {
+                override fun getTileURLString(index: Long): String =
+                    "${baseUrl}${MapTileIndex.getZoom(index)}/${MapTileIndex.getY(index)}/${MapTileIndex.getX(index)}"
+            }
+            mapView.setTileSource(imagery)
+            tvMapAttribution.text = "Imagery: USGS The National Map"
+        } else {
+            mapView.setTileSource(TileSourceFactory.MAPNIK)
+            tvMapAttribution.text = "\u00a9 OpenStreetMap contributors"
+        }
+        mapView.invalidate()
+    }
+
+    private fun updateHomeOverlays() {
+        val home = homePoint
+        if (home == null) {
+            safeArea?.let { mapView.overlays.remove(it) }
+            homeLine?.let { mapView.overlays.remove(it) }
+            safeArea = null
+            homeLine = null
+            lastHomePoint = null
+        } else {
+            if (safeArea == null) {
+                safeArea = Polygon(mapView).apply {
+                    fillPaint.color = Color.argb(24, 41, 182, 246)
+                    outlinePaint.color = Color.argb(190, 41, 182, 246)
+                    outlinePaint.strokeWidth = 3f
+                }
+                mapView.overlays.add(0, safeArea)
+            }
+            if (home != lastHomePoint) {
+                safeArea?.points = Polygon.pointsAsCircle(home, displaySettings.safeRadiusMeters.toDouble())
+                lastHomePoint = home
+            }
+            if (displaySettings.showHomeOrientation && lastPosition != null) {
+                if (homeLine == null) {
+                    homeLine = Polyline(mapView).apply {
+                        outlinePaint.color = Color.CYAN
+                        outlinePaint.strokeWidth = 4f
+                    }
+                    mapView.overlays.add(homeLine)
+                }
+                homeLine?.setPoints(listOf(home, requireNotNull(lastPosition)))
+            } else {
+                homeLine?.let { mapView.overlays.remove(it) }
+                homeLine = null
+            }
+        }
+        mapView.invalidate()
+    }
+
+    private fun updateTelemetry() {
+        val altitude = lastAltitude
+        val speed = lastSpeed
+        val satellites = lastSatelliteCount
+        if (altitude == null || speed == null || satellites == null) return
+        val battery = if (batteryPercent >= 0) "$batteryPercent%" else "--%"
+        val position = lastPosition
+        val coordinates = if (displaySettings.showCoordinates && position != null) {
+            String.format(Locale.US, "  |  %.5f, %.5f", position.latitude, position.longitude)
+        } else ""
+        tvTelemetry.text = String.format(
+            Locale.US, "Bat: %s  |  Sats: %d  |  Alt: %.1f %s  |  Spd: %.1f %s%s",
+            battery, satellites, displaySettings.distance(altitude), displaySettings.distanceUnit,
+            displaySettings.speed(speed), displaySettings.speedUnit, coordinates
+        )
+    }
+
+    private fun updateFlightWarning(): Boolean {
+        val warnings = displaySettings.warnings(batteryPercent, lastSatelliteCount)
+        val warningKinds = warnings.map { it.kind }.toSet()
+        tvFlightWarning.text = warnings.joinToString(" | ") { it.message }
+        tvFlightWarning.visibility = if (warnings.isEmpty()) View.GONE else View.VISIBLE
+        if (warnings.isEmpty()) {
+            lastWarningAt = 0L
+            lastWarningKinds = emptySet()
+            return false
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (activityVisible && (lastWarningAt == 0L ||
+                !lastWarningKinds.containsAll(warningKinds) ||
+                now - lastWarningAt >= displaySettings.warningIntervalSeconds * 1000L)) {
+            speak(warnings.joinToString(". ") { it.message })
+            lastWarningAt = now
+            lastSpeechAt = now
+            lastWarningKinds = warningKinds
+            return true
+        }
+        lastWarningKinds = warningKinds
+        return false
+    }
+
+    private fun speakFeedback() {
+        val now = SystemClock.elapsedRealtime()
+        if (!activityVisible || (lastSpeechAt != 0L &&
+                now - lastSpeechAt < displaySettings.warningIntervalSeconds * 1000L)) return
+        val parts = mutableListOf<String>()
+        lastAltitude?.takeIf { displaySettings.altitudeSpeech }?.let {
+            parts.add("Altitude ${"%.0f".format(Locale.US, displaySettings.distance(it))} ${displaySettings.distanceUnit}")
+        }
+        if (displaySettings.distanceSpeech && homePoint != null && lastPosition != null) {
+            val distance = requireNotNull(homePoint).distanceToAsDouble(requireNotNull(lastPosition))
+            parts.add("Distance from home ${"%.0f".format(Locale.US, displaySettings.distance(distance))} ${displaySettings.distanceUnit}")
+        }
+        lastSpeed?.takeIf { displaySettings.speedSpeech }?.let {
+            parts.add("Speed ${"%.1f".format(Locale.US, displaySettings.speed(it))} ${displaySettings.speedUnit}")
+        }
+        if (displaySettings.batterySpeech && batteryPercent >= 0) parts.add("Battery $batteryPercent percent")
+        if (parts.isNotEmpty()) {
+            speak(parts.joinToString(". "))
+            lastSpeechAt = now
+        }
+    }
+
+    private fun speak(message: String) {
+        if (speechReady) {
+            if (speech?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "flight-status") == TextToSpeech.ERROR) {
+                showToast("Unable to speak flight status")
+            }
+        } else if (speech == null) {
+            speech = TextToSpeech(this) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    speechReady = true
+                    if (activityVisible && !isDestroyed) {
+                        lastWarningAt = 0L
+                        lastSpeechAt = 0L
+                        if (!updateFlightWarning()) speakFeedback()
+                    }
+                } else {
+                    Log.e("MainActivity", "Text-to-speech initialization failed")
+                    if (!isDestroyed) showToast("Text-to-speech unavailable; warnings remain visible")
+                }
+            }
+        }
     }
 
     private fun setupButtons() {
@@ -320,58 +511,129 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#171C22"))
         }
 
-        val tabs = TextView(this).apply {
-            text = "GENERAL     CAMERA     AIRCRAFT     SPEECH     KEYS"
-            setTextColor(Color.parseColor("#D7DEE5"))
-            textSize = 12f
-            setPadding(0, 0, 0, padding / 2)
-        }
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         content.addView(tabs)
+        val general = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val speechSettings = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply {
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(general)
+                addView(speechSettings)
+            })
+        }
+        content.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        val generalTab = Button(this).apply { text = "GENERAL" }
+        val speechTab = Button(this).apply { text = "SPEECH" }
+        tabs.addView(generalTab, LinearLayout.LayoutParams(0, -2, 1f))
+        tabs.addView(speechTab, LinearLayout.LayoutParams(0, -2, 1f))
+        fun selectTab(showGeneral: Boolean) {
+            general.visibility = if (showGeneral) View.VISIBLE else View.GONE
+            speechSettings.visibility = if (showGeneral) View.GONE else View.VISIBLE
+            generalTab.alpha = if (showGeneral) 1f else 0.6f
+            speechTab.alpha = if (showGeneral) 0.6f else 1f
+            scroll.scrollTo(0, 0)
+        }
+        generalTab.setOnClickListener { selectTab(true) }
+        speechTab.setOnClickListener { selectTab(false) }
+        selectTab(true)
 
-        fun settingRow(label: String, field: View): LinearLayout {
+        fun settingRow(container: LinearLayout, label: String, field: View): TextView {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
                 setPadding(0, padding / 3, 0, padding / 3)
             }
-            row.addView(TextView(this).apply {
+            val labelView = TextView(this).apply {
                 text = label
                 setTextColor(Color.WHITE)
                 textSize = 14f
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-            })
+            }
+            row.addView(labelView)
             row.addView(field)
-            return row
+            container.addView(row)
+            container.addView(View(this).apply {
+                setBackgroundColor(Color.parseColor("#555B61"))
+            }, LinearLayout.LayoutParams(-1, 1))
+            return labelView
         }
-
-        val altitude = EditText(this).apply {
-            setText(etAltitude.text)
+        fun number(value: String, decimal: Boolean = false): EditText = EditText(this).apply {
+            setText(value)
             setTextColor(Color.WHITE)
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or if (decimal) {
                 android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-            layoutParams = LinearLayout.LayoutParams((82 * resources.displayMetrics.density).toInt(), -2)
+            } else 0
+            layoutParams = LinearLayout.LayoutParams((100 * resources.displayMetrics.density).toInt(), -2)
         }
-        val speed = EditText(this).apply {
-            setText(etSpeed.text)
-            setTextColor(Color.WHITE)
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
-                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-            layoutParams = LinearLayout.LayoutParams((82 * resources.displayMetrics.density).toInt(), -2)
-        }
-        val finish = Spinner(this).apply {
+        fun choice(items: List<String>, selected: Int): Spinner = Spinner(this).apply {
             adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                resources.getStringArray(R.array.mission_finish_actions).toList()
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item, items
             )
-            setSelection(spFinishAction.selectedItemPosition)
+            setSelection(selected)
         }
+        fun toggle(checked: Boolean): CompoundButton = Switch(this).apply { isChecked = checked }
 
-        content.addView(settingRow("Default altitude (20-500 m)", altitude))
-        content.addView(settingRow("Default speed (1-15 m/s)", speed))
-        content.addView(settingRow("Mission completion", finish))
-        content.addView(TextView(this).apply {
-            text = "Dynamic homepoint and flight logging are controlled by the aircraft connection."
+        val units = choice(DisplayUnits.values().map { it.label }, displaySettings.units.ordinal)
+        val mapType = choice(listOf("Street", "USGS imagery (US)"), if (displaySettings.satelliteMap) 1 else 0)
+        val autoZoom = toggle(displaySettings.autoZoom)
+        val radius = number(String.format(Locale.US, "%.1f", displaySettings.distance(displaySettings.safeRadiusMeters.toDouble())), true)
+        val orientation = toggle(displaySettings.showHomeOrientation)
+        val coordinates = toggle(displaySettings.showCoordinates)
+        val altitude = number(etAltitude.text.toString(), true)
+        val speed = number(etSpeed.text.toString(), true)
+        val finish = choice(resources.getStringArray(R.array.mission_finish_actions).toList(), spFinishAction.selectedItemPosition)
+        settingRow(general, "Units (telemetry and map)", units)
+        settingRow(general, "Map engine", TextView(this).apply {
+            text = "osmdroid"
+            setTextColor(Color.WHITE)
+        })
+        settingRow(general, "Map type", mapType)
+        settingRow(general, "Map auto zoom", autoZoom)
+        val radiusLabel = settingRow(general, "Map safe-area radius (${displaySettings.distanceUnit})", radius)
+        var previousUnits = displaySettings.units
+        units.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val nextUnits = DisplayUnits.values()[position]
+                val oldSettings = displaySettings.copy(units = previousUnits)
+                val nextSettings = displaySettings.copy(units = nextUnits)
+                radius.text.toString().toDoubleOrNull()?.let { current ->
+                    val meters = oldSettings.meters(current)
+                    radius.setText(String.format(Locale.US, "%.1f", nextSettings.distance(meters)))
+                }
+                radiusLabel.text = "Map safe-area radius (${nextSettings.distanceUnit})"
+                previousUnits = nextUnits
+            }
+        }
+        settingRow(general, "Show home orientation", orientation)
+        settingRow(general, "Show GPS coordinates", coordinates)
+        settingRow(general, "Default mission altitude (5-120 m)", altitude)
+        settingRow(general, "Default mission speed (1-15 m/s)", speed)
+        settingRow(general, "Mission completion", finish)
+        general.addView(TextView(this).apply {
+            text = "The safe-area circle is a visual aid only; it does not limit flight. Mission inputs remain in meters and m/s."
+            setTextColor(Color.parseColor("#9BA6B2"))
+            textSize = 12f
+            setPadding(0, padding / 2, 0, 0)
+        })
+
+        val altitudeSpeech = toggle(displaySettings.altitudeSpeech)
+        val distanceSpeech = toggle(displaySettings.distanceSpeech)
+        val speedSpeech = toggle(displaySettings.speedSpeech)
+        val batterySpeech = toggle(displaySettings.batterySpeech)
+        val interval = number(displaySettings.warningIntervalSeconds.toString())
+        val battery = number(displaySettings.batteryWarningPercent.toString())
+        val satellites = number(displaySettings.satelliteWarningCount.toString())
+        settingRow(speechSettings, "Altitude feedback", altitudeSpeech)
+        settingRow(speechSettings, "Distance from home feedback", distanceSpeech)
+        settingRow(speechSettings, "Speed feedback", speedSpeech)
+        settingRow(speechSettings, "Battery feedback", batterySpeech)
+        settingRow(speechSettings, "Feedback and warning interval (s)", interval)
+        settingRow(speechSettings, "Warn when battery drops below (%)", battery)
+        settingRow(speechSettings, "Warn if satellites drop below", satellites)
+        speechSettings.addView(TextView(this).apply {
+            text = "Warnings are shown on screen and spoken when text-to-speech is available. Feedback runs while the app is in the foreground."
             setTextColor(Color.parseColor("#9BA6B2"))
             textSize = 12f
             setPadding(0, padding / 2, 0, 0)
@@ -383,18 +645,63 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("SAVE", null)
             .setNegativeButton("CLOSE", null)
             .show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.85).toInt(),
+            (resources.displayMetrics.heightPixels * 0.85).toInt()
+        )
 
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val newAltitude = altitude.text.toString().toFloatOrNull()
             val newSpeed = speed.text.toString().toFloatOrNull()
-            if (newAltitude == null || newAltitude !in 20f..500f) {
-                altitude.error = "Enter 20-500 m"
+            val selectedUnits = DisplayUnits.values()[units.selectedItemPosition]
+            val selectedSettings = displaySettings.copy(units = selectedUnits)
+            val radiusMeters = radius.text.toString().toDoubleOrNull()?.let(selectedSettings::meters)
+            val newInterval = interval.text.toString().toIntOrNull()
+            val newBattery = battery.text.toString().toIntOrNull()
+            val newSatellites = satellites.text.toString().toIntOrNull()
+            if (newAltitude == null || !newAltitude.isFinite() || newAltitude !in 5f..120f) {
+                selectTab(true)
+                altitude.error = "Enter 5-120 m"
             } else if (newSpeed == null || newSpeed !in 1f..15f) {
+                selectTab(true)
                 speed.error = "Enter 1-15 m/s"
+            } else if (radiusMeters == null || !radiusMeters.isFinite() || radiusMeters !in 1.0..100000.0) {
+                selectTab(true)
+                radius.error = "Enter a radius of 1-100000 meters"
+            } else if (newInterval == null || newInterval !in 10..3600) {
+                selectTab(false)
+                interval.error = "Enter 10-3600 seconds"
+            } else if (newBattery == null || newBattery !in 1..100) {
+                selectTab(false)
+                battery.error = "Enter 1-100 percent"
+            } else if (newSatellites == null || newSatellites !in 1..30) {
+                selectTab(false)
+                satellites.error = "Enter 1-30 satellites"
             } else {
                 etAltitude.setText(newAltitude.toString())
                 etSpeed.setText(newSpeed.toString())
                 spFinishAction.setSelection(finish.selectedItemPosition)
+                displaySettings = selectedSettings.copy(
+                    satelliteMap = mapType.selectedItemPosition == 1,
+                    autoZoom = autoZoom.isChecked,
+                    safeRadiusMeters = radiusMeters.toFloat(),
+                    showHomeOrientation = orientation.isChecked,
+                    showCoordinates = coordinates.isChecked,
+                    altitudeSpeech = altitudeSpeech.isChecked,
+                    distanceSpeech = distanceSpeech.isChecked,
+                    speedSpeech = speedSpeech.isChecked,
+                    batterySpeech = batterySpeech.isChecked,
+                    warningIntervalSeconds = newInterval,
+                    batteryWarningPercent = newBattery,
+                    satelliteWarningCount = newSatellites
+                )
+                displaySettings.save(this)
+                lastHomePoint = null
+                lastAutoZoomAt = 0L
+                applyMapSource()
+                updateHomeOverlays()
+                updateTelemetry()
+                updateFlightWarning()
                 dialog.dismiss()
                 showToast("Settings saved")
             }
@@ -772,27 +1079,44 @@ class MainActivity : AppCompatActivity() {
         val aircraft = DJISDKManager.getInstance().product as? Aircraft ?: return
 
         aircraft.battery?.setStateCallback { state: BatteryState ->
-            batteryPercent = state.chargeRemainingInPercent
+            val percentage = state.chargeRemainingInPercent
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                batteryPercent = percentage.takeIf { it in 0..100 } ?: -1
+                updateTelemetry()
+                updateFlightWarning()
+            }
         }
 
         aircraft.flightController?.setStateCallback { state ->
             val loc = state.aircraftLocation
-            val alt = loc.altitude
+            val alt = loc.altitude.toDouble()
             val spd = kotlin.math.sqrt(
                 (state.velocityX * state.velocityX + state.velocityY * state.velocityY).toDouble()
             )
-            droneLat = loc.latitude
-            droneLng = loc.longitude
+            val lat = loc.latitude
+            val lng = loc.longitude
+            val satellites = state.satelliteCount
+            val reportedHome = state.homeLocation
+            val home = if (state.isHomeLocationSet && reportedHome != null &&
+                isValidLatLng(reportedHome.latitude, reportedHome.longitude)) {
+                GeoPoint(reportedHome.latitude, reportedHome.longitude)
+            } else null
 
             runOnUiThread {
-                val batStr = if (batteryPercent >= 0) "$batteryPercent%" else "--%"
-                tvTelemetry.text = String.format(
-                    "Bat: %s  |  Sats: %d  |  Alt: %.1f m  |  Spd: %.1f m/s",
-                    batStr, state.satelliteCount, alt, spd
-                )
+                if (isDestroyed) return@runOnUiThread
+                droneLat = lat
+                droneLng = lng
+                lastAltitude = alt.takeIf { it.isFinite() }
+                lastSpeed = spd.takeIf { it.isFinite() }
+                lastSatelliteCount = satellites.takeIf { it >= 0 }
+                homePoint = home
+                lastPosition = if (isValidLatLng(lat, lng)) GeoPoint(lat, lng) else null
+                updateTelemetry()
+                val warned = updateFlightWarning()
+                if (!warned) speakFeedback()
 
-                if (isValidLatLng(droneLat, droneLng)) {
-                    val pos = GeoPoint(droneLat, droneLng)
+                lastPosition?.let { pos ->
                     if (droneMarker == null) {
                         droneMarker = Marker(mapView).apply {
                             position = pos
@@ -805,8 +1129,19 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         droneMarker?.position = pos
                     }
-                    mapView.invalidate()
+                    val now = SystemClock.elapsedRealtime()
+                    if (displaySettings.autoZoom && home != null &&
+                        home.distanceToAsDouble(pos) > 1.0 &&
+                        kotlin.math.abs(home.longitude - pos.longitude) <= 180.0 &&
+                        (lastAutoZoomAt == 0L || now - lastAutoZoomAt >= 15000L)) {
+                        mapView.zoomToBoundingBox(BoundingBox.fromGeoPoints(listOf(home, pos)), true, 80)
+                        lastAutoZoomAt = now
+                    }
+                } ?: run {
+                    droneMarker?.let { mapView.overlays.remove(it) }
+                    droneMarker = null
                 }
+                updateHomeOverlays()
             }
         }
     }
@@ -868,16 +1203,23 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        activityVisible = true
         mapView.onResume()
     }
 
     override fun onPause() {
+        activityVisible = false
+        speech?.stop()
         super.onPause()
         mapView.onPause()
     }
 
     override fun onDestroy() {
         (application as MApplication).removeSdkListener(sdkListener)
+        speech?.stop()
+        speech?.shutdown()
+        speech = null
+        speechReady = false
         super.onDestroy()
     }
 }

@@ -4,6 +4,12 @@ This complete Android app lets you tap waypoints on a free map and fly your **or
 
 No Google Maps API key or credit card is required—only one free **DJI App Key**.
 
+## Map and speech settings
+
+Open **Settings** for General and Speech options. The map can use OpenStreetMap streets or USGS National Map aerial imagery (United States coverage; internet access required). Auto zoom periodically fits the aircraft and its reported home point. The safe-area radius draws an informational circle around the reported home point; **it does not prevent flight or replace DJI's safety limits**. Home orientation draws a line between the aircraft and home. Both need a valid home point from the aircraft.
+
+Units affect displayed telemetry, the radius, and speech; mission altitude and speed inputs remain in meters and m/s. Optional spoken feedback and battery/satellite warnings use Android text-to-speech while the app is in the foreground. Warnings are also shown on screen. They depend on current aircraft telemetry and are not a substitute for the aircraft's own alerts. Test them with your device and simulator before flight.
+
 ## Build tools
 The project builds with Android SDK Platform 35, Android Build Tools 35.0.0, JDK 17, and Gradle 8.7. These are build-computer requirements; they do not need to match your phone's Android version. The GitHub Actions workflow installs these automatically.
 
