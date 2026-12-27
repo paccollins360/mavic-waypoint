@@ -8,6 +8,8 @@ No Google Maps API key or credit card is required—only one free **DJI App Key*
 
 Open **Settings** for General and Speech options. The map can use OpenStreetMap streets, USGS National Map aerial imagery (United States coverage), or Mapbox satellite imagery. To use Mapbox, select **Mapbox satellite**, enter your Mapbox **public** (`pk.`) token in **Mapbox public token**, and save. The token is stored in the app's private preferences on the device, not in the repository; paste it again to replace it. Mapbox usage is subject to its account limits, pricing and terms. All map sources require internet for uncached tiles.
 
+When Mapbox is selected, the app checks access and displays a diagnostic if the request fails. A 401 response means the token was rejected; a 403 can indicate missing token permissions, URL restrictions, or account restrictions. Check these in your Mapbox account and use a public token permitted to read tiles. Don't share the token in logs or support requests.
+
 Auto zoom periodically fits the aircraft and its reported home point. The safe-area radius draws an informational circle around the reported home point; **it does not prevent flight or replace DJI's safety limits**. Home orientation draws a line between the aircraft and home. Both need a valid home point from the aircraft.
 
 The Mapbox logo in `app/src/main/res/drawable-xhdpi/mapbox_logo_icon.png` is from [Mapbox Maps SDK for Android](https://github.com/mapbox/mapbox-maps-android) and is subject to the [Mapbox terms of service](https://www.mapbox.com/legal/tos/).

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -61,6 +62,9 @@ import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -79,6 +83,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnSimulator: Button
     private lateinit var tvMapAttribution: TextView
     private lateinit var ivMapboxLogo: ImageView
+    private lateinit var tvMapboxStatus: TextView
+    private var mapboxCheckGeneration = 0
     private lateinit var tvFlightWarning: TextView
     private lateinit var displaySettings: FlightDisplaySettings
     private var speech: TextToSpeech? = null
@@ -225,6 +231,7 @@ class MainActivity : AppCompatActivity() {
         btnSimulator = findViewById(R.id.btnSimulator)
         tvMapAttribution = findViewById(R.id.tvMapAttribution)
         ivMapboxLogo = findViewById(R.id.ivMapboxLogo)
+        tvMapboxStatus = findViewById(R.id.tvMapboxStatus)
         tvFlightWarning = findViewById(R.id.tvFlightWarning)
         displaySettings = FlightDisplaySettings.load(this)
 
@@ -262,6 +269,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyMapSource() {
+        mapboxCheckGeneration++
+        tvMapboxStatus.visibility = View.GONE
         ivMapboxLogo.visibility = View.GONE
         tvMapAttribution.movementMethod = null
         if (displaySettings.mapSource == MapSource.USGS) {
@@ -290,6 +299,12 @@ class MainActivity : AppCompatActivity() {
                     mapboxTileUrl(token, MapTileIndex.getZoom(index), MapTileIndex.getX(index), MapTileIndex.getY(index))
             }
             mapView.setTileSource(imagery)
+            val generation = mapboxCheckGeneration
+            mapView.post {
+                if (!isDestroyed && generation == mapboxCheckGeneration) {
+                    checkMapboxAccess(token, generation)
+                }
+            }
             ivMapboxLogo.visibility = View.VISIBLE
             ivMapboxLogo.setOnClickListener { openMapLink("https://www.mapbox.com/") }
             val attribution = SpannableString("\u00a9 Mapbox | \u00a9 OpenStreetMap | \u00a9 Maxar | Improve this map")
@@ -314,6 +329,57 @@ class MainActivity : AppCompatActivity() {
             tvMapAttribution.text = "\u00a9 OpenStreetMap contributors"
         }
         mapView.invalidate()
+    }
+
+    private fun checkMapboxAccess(token: String, generation: Int) {
+        tvMapboxStatus.text = "Checking Mapbox access..."
+        tvMapboxStatus.visibility = View.VISIBLE
+        val center = mapView.mapCenter
+        val zoom = mapView.zoomLevelDouble.toInt().coerceIn(0, 22)
+        val tileSystem = MapView.getTileSystem()
+        val x = tileSystem.getTileXFromLongitude(center.longitude, zoom)
+        val y = tileSystem.getTileYFromLatitude(center.latitude, zoom)
+        Thread {
+            val error = try {
+                val connection = URL(mapboxTileUrl(token, zoom, x, y)).openConnection() as HttpURLConnection
+                try {
+                    connection.connectTimeout = 10000
+                    connection.readTimeout = 10000
+                    connection.instanceFollowRedirects = false
+                    connection.setRequestProperty("User-Agent", packageName)
+                    val responseError = mapboxResponseError(connection.responseCode, connection.contentType)
+                    if (responseError != null) responseError else {
+                        val image = connection.inputStream.use { BitmapFactory.decodeStream(it) }
+                        if (image == null) "Mapbox returned an invalid image. Try again later."
+                        else {
+                            image.recycle()
+                            null
+                        }
+                    }
+                } finally {
+                    connection.disconnect()
+                }
+            } catch (_: IOException) {
+                "Could not reach Mapbox. Check internet access and try again."
+            } catch (_: SecurityException) {
+                "Mapbox access was blocked by the device."
+            }
+            runOnUiThread {
+                if (!isDestroyed && generation == mapboxCheckGeneration) {
+                    if (error == null) {
+                        tvMapboxStatus.text = "Mapbox connection successful."
+                        tvMapboxStatus.postDelayed({
+                            if (!isDestroyed && generation == mapboxCheckGeneration) {
+                                tvMapboxStatus.visibility = View.GONE
+                            }
+                        }, 5000)
+                    } else {
+                        tvMapboxStatus.text = error
+                        tvMapboxStatus.visibility = View.VISIBLE
+                    }
+                }
+            }
+        }.start()
     }
 
     private fun openMapLink(url: String) {
@@ -1289,6 +1355,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        mapboxCheckGeneration++
         (application as MApplication).removeSdkListener(sdkListener)
         speech?.stop()
         speech?.shutdown()

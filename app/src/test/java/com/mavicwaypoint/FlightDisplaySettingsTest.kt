@@ -19,6 +19,16 @@ class FlightDisplaySettingsTest {
     }
 
     @Test
+    fun mapboxAccessReportsAuthenticationAndNetworkErrors() {
+        assertEquals(null, mapboxResponseError(200, "image/jpeg"))
+        assertTrue(mapboxResponseError(200, "text/html")!!.contains("non-image"))
+        assertTrue(mapboxResponseError(401, null)!!.contains("token"))
+        assertTrue(mapboxResponseError(403, null)!!.contains("restrictions"))
+        assertTrue(mapboxResponseError(429, null)!!.contains("rate limit"))
+        assertTrue(mapboxResponseError(500, null)!!.contains("500"))
+    }
+
+    @Test
     fun mapSourcePreservesExistingPreferences() {
         assertEquals(MapSource.STREET, MapSource.fromPreferences(null, false))
         assertEquals(MapSource.USGS, MapSource.fromPreferences(null, true))
