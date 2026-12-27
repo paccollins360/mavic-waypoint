@@ -67,6 +67,7 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.util.Locale
 
@@ -173,6 +174,7 @@ class MainActivity : AppCompatActivity() {
     private var isMapExpanded = false
     private var activeMissionName: String? = null
     private var missionDirty = false
+    private var savedMissionSnapshot: String? = null
 
     private val sdkListener = object : MApplication.SdkListener {
         override fun onStatus(message: String) {
@@ -1128,13 +1130,14 @@ class MainActivity : AppCompatActivity() {
         pathLine = null
         activeMissionName = null
         missionDirty = false
+        savedMissionSnapshot = null
         tvMissionState.text = "Mission: Cleared. Tap map to add waypoints."
         mapView.invalidate()
     }
 
     private fun confirmClearWaypoints() {
         if (waypoints.isEmpty()) return
-        if (!missionDirty) {
+        if (!missionHasUnsavedChanges()) {
             clearWaypoints()
             return
         }
@@ -1192,31 +1195,45 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun missionStore(): JSONObject {
+    private fun missionStore(): JSONObject? {
         val raw = getSharedPreferences("saved_missions", MODE_PRIVATE)
             .getString("missions", "{}")
             .orEmpty()
         return try {
-            JSONObject(if (raw.isBlank()) "{}" else raw)
-        } catch (_: Exception) {
-            JSONObject()
+            JSONObject(raw)
+        } catch (error: JSONException) {
+            Log.e("MainActivity", "Saved mission storage is invalid", error)
+            showToast("Saved mission storage is invalid; no changes were made")
+            null
         }
     }
 
-    private fun saveMissionStore(store: JSONObject) {
-        getSharedPreferences("saved_missions", MODE_PRIVATE).edit()
+    private fun saveMissionStore(store: JSONObject): Boolean {
+        val saved = getSharedPreferences("saved_missions", MODE_PRIVATE).edit()
             .putString("missions", store.toString())
-            .apply()
+            .commit()
+        if (!saved) {
+            Log.e("MainActivity", "Failed to write saved missions")
+            showToast("Could not save mission changes")
+        }
+        return saved
     }
 
-    private fun missionNames(): List<String> =
-        missionStore().let { store ->
+    private fun missionNames(): List<String>? =
+        missionStore()?.let { store ->
             store.keys().asSequence().toList().sortedBy { it.lowercase(Locale.US) }
         }
 
     private fun showSaveMissionDialog() {
         if (waypoints.size < 2) {
             showToast("Add at least 2 waypoints before saving")
+            return
+        }
+        val altitude = etAltitude.text.toString().toFloatOrNull()
+        val speed = etSpeed.text.toString().toFloatOrNull()
+        if (altitude == null || !altitude.isFinite() || altitude !in 5f..120f ||
+            speed == null || !speed.isFinite() || speed !in 1f..15f) {
+            showToast("Enter a default altitude of 5–120 m and speed of 1–15 m/s before saving")
             return
         }
         val nameField = EditText(this).apply {
@@ -1242,18 +1259,20 @@ class MainActivity : AppCompatActivity() {
                         if (name.isEmpty()) {
                             nameField.error = "Enter a mission name"
                         } else {
-                            val store = missionStore()
+                            val store = missionStore() ?: return@setOnClickListener
                             if (store.has(name) && name != activeMissionName) {
                                 AlertDialog.Builder(this@MainActivity)
                                     .setTitle("Replace saved mission?")
                                     .setMessage("\"$name\" already exists. Replace it with the current mission?")
                                     .setPositiveButton("REPLACE") { replaceDialog, _ ->
                                         store.put(name, serializeMission())
-                                        saveMissionStore(store)
+                                        if (!saveMissionStore(store)) return@setPositiveButton
                                         activeMissionName = name
                                         missionDirty = false
+                                        savedMissionSnapshot = serializeMission().toString()
                                         tvMissionState.text = "Mission: Saved \"$name\" (${waypoints.size} waypoints)"
                                         replaceDialog.dismiss()
+                                        this@apply.dismiss()
                                         showToast("Saved mission \"$name\"")
                                     }
                                     .setNegativeButton("CANCEL", null)
@@ -1261,9 +1280,10 @@ class MainActivity : AppCompatActivity() {
                                 return@setOnClickListener
                             }
                             store.put(name, serializeMission())
-                            saveMissionStore(store)
+                            if (!saveMissionStore(store)) return@setOnClickListener
                             activeMissionName = name
                             missionDirty = false
+                            savedMissionSnapshot = serializeMission().toString()
                             tvMissionState.text = "Mission: Saved \"$name\" (${waypoints.size} waypoints)"
                             dismiss()
                             showToast("Saved mission \"$name\"")
@@ -1303,8 +1323,11 @@ class MainActivity : AppCompatActivity() {
         return mission
     }
 
+    private fun missionHasUnsavedChanges(): Boolean =
+        missionDirty || (activeMissionName != null && savedMissionSnapshot != serializeMission().toString())
+
     private fun showLoadMissionDialog() {
-        val names = missionNames()
+        val names = missionNames() ?: return
         if (names.isEmpty()) {
             showToast("No saved missions")
             return
@@ -1319,63 +1342,52 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadMission(name: String) {
-        val mission = missionStore().optJSONObject(name) ?: return
-        val wpArray = mission.optJSONArray("waypoints") ?: JSONArray()
-        if (wpArray.length() == 0) {
-            showToast("Saved mission has no waypoints")
+        val store = missionStore() ?: return
+        val stored = store.optJSONObject(name)
+        if (stored == null) {
+            showToast("Saved mission is unavailable or invalid")
             return
         }
-        if (missionDirty && waypoints.isNotEmpty()) {
+        val mission = try {
+            decodeSavedMission(stored.toString())
+        } catch (error: IllegalArgumentException) {
+            Log.e("MainActivity", "Saved mission is invalid", error)
+            showToast("Saved mission is invalid; the current mission was not changed")
+            return
+        }
+        if (missionHasUnsavedChanges() && waypoints.isNotEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("Load saved mission?")
                 .setMessage("The current unsaved mission will be replaced.")
-                .setPositiveButton("LOAD") { _, _ -> loadMissionConfirmed(name, mission, wpArray) }
+                .setPositiveButton("LOAD") { _, _ -> loadMissionConfirmed(name, mission) }
                 .setNegativeButton("CANCEL", null)
                 .show()
             return
         }
-        loadMissionConfirmed(name, mission, wpArray)
+        loadMissionConfirmed(name, mission)
     }
 
-    private fun loadMissionConfirmed(name: String, mission: JSONObject, wpArray: JSONArray) {
+    private fun loadMissionConfirmed(name: String, mission: SavedMissionData) {
         clearWaypoints()
-        etAltitude.setText(mission.optString("defaultAltitude", etAltitude.text.toString()))
-        etSpeed.setText(mission.optString("defaultSpeed", etSpeed.text.toString()))
-        spFinishAction.setSelection(
-            mission.optInt("finishAction", 0).coerceIn(0, spFinishAction.count - 1)
-        )
+        etAltitude.setText(mission.defaultAltitude)
+        etSpeed.setText(mission.defaultSpeed)
+        spFinishAction.setSelection(mission.finishAction)
 
-        for (index in 0 until wpArray.length()) {
-            val wp = wpArray.optJSONObject(index) ?: continue
-            val point = GeoPoint(wp.optDouble("lat"), wp.optDouble("lng"))
+        mission.waypoints.forEach { wp ->
             val planned = PlannedWaypoint(
-                point = point,
-                altitude = wp.opt("altitude")?.takeIf { it != JSONObject.NULL }?.toString()?.toFloatOrNull(),
-                speed = wp.opt("speed")?.takeIf { it != JSONObject.NULL }?.toString()?.toFloatOrNull(),
-                frontLight = wp.optString("frontLight", "").takeIf { it.isNotEmpty() }
-                    ?.let { runCatching { LightState.valueOf(it) }.getOrNull() },
-                actions = emptyList()
+                point = GeoPoint(wp.lat, wp.lng),
+                altitude = wp.altitude,
+                speed = wp.speed,
+                frontLight = wp.frontLight?.let { LightState.valueOf(it) },
+                actions = wp.actions.map {
+                    PlannedAction(WaypointActionType.valueOf(it.type), it.parameter, it.label)
+                }
             )
-            val actions = wp.optJSONArray("actions") ?: JSONArray()
-            val loadedActions = mutableListOf<PlannedAction>()
-            for (actionIndex in 0 until actions.length()) {
-                val action = actions.optJSONObject(actionIndex) ?: continue
-                val type = runCatching {
-                    WaypointActionType.valueOf(action.optString("type"))
-                }.getOrNull() ?: continue
-                loadedActions.add(
-                    PlannedAction(
-                        type,
-                        action.optInt("parameter"),
-                        action.optString("label", type.name)
-                    )
-                )
-            }
-            planned.actions = loadedActions
             addLoadedWaypoint(planned)
         }
         activeMissionName = name
         missionDirty = false
+        savedMissionSnapshot = serializeMission().toString()
         tvMissionState.text = "Mission: Loaded \"$name\" (${waypoints.size} waypoints)"
         showToast("Loaded mission \"$name\"")
         val firstPoint = waypoints.first().point
@@ -1424,7 +1436,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showManageMissionsDialog() {
-        val names = missionNames()
+        val names = missionNames() ?: return
         if (names.isEmpty()) {
             showToast("No saved missions")
             return
@@ -1474,7 +1486,7 @@ class MainActivity : AppCompatActivity() {
                         if (newName.isEmpty()) {
                             nameField.error = "Enter a mission name"
                         } else {
-                            val store = missionStore()
+                            val store = missionStore() ?: return@setOnClickListener
                             val mission = store.optJSONObject(oldName)
                             if (mission != null) {
                                 if (newName != oldName) {
@@ -1482,10 +1494,18 @@ class MainActivity : AppCompatActivity() {
                                         nameField.error = "That mission name is already in use"
                                         return@setOnClickListener
                                     }
+                                    val hadUnsavedChanges = activeMissionName == oldName &&
+                                        missionHasUnsavedChanges()
                                     store.put(newName, mission)
                                     store.remove(oldName)
-                                    saveMissionStore(store)
-                                    if (activeMissionName == oldName) activeMissionName = newName
+                                    if (!saveMissionStore(store)) return@setOnClickListener
+                                    if (activeMissionName == oldName) {
+                                        activeMissionName = newName
+                                        missionDirty = hadUnsavedChanges
+                                        if (!hadUnsavedChanges) {
+                                            savedMissionSnapshot = serializeMission().toString()
+                                        }
+                                    }
                                     showToast("Renamed \"$oldName\" to \"$newName\"")
                                 }
                                 dismiss()
@@ -1502,10 +1522,14 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Delete mission")
             .setMessage("Delete \"$name\"? This cannot be undone.")
             .setPositiveButton("DELETE") { _, _ ->
-                val store = missionStore()
+                val store = missionStore() ?: return@setPositiveButton
                 store.remove(name)
-                saveMissionStore(store)
-                if (activeMissionName == name) activeMissionName = null
+                if (!saveMissionStore(store)) return@setPositiveButton
+                if (activeMissionName == name) {
+                    activeMissionName = null
+                    savedMissionSnapshot = null
+                    missionDirty = true
+                }
                 showToast("Deleted mission \"$name\"")
             }
             .setNegativeButton("CANCEL", null)

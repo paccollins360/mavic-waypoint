@@ -74,7 +74,7 @@ Tap a waypoint to view its coordinates and set its altitude (5–120 m), speed t
 
 The optional front-light setting is sent by the phone when arrival is reported, independently of the onboard actions. It requires an active connection and its timing relative to those actions is not guaranteed. Edits made after uploading apply to the next mission upload, not the mission already loaded on the aircraft. Test actions in the simulator before flying.
 
-Use the **...** menu to save the current waypoint mission with a name, load a saved mission, or manage saved missions. Loading a mission restores its waypoint locations and settings so they can be edited on the map. Renaming and deleting saved missions are available from **Manage missions**.
+Use the **...** menu to save the current waypoint mission with a name, load a saved mission, or manage saved missions. Loading a mission restores its waypoint locations and settings so they can be edited on the map. An invalid saved mission is rejected without replacing the current route. Renaming and deleting saved missions are available from **Manage missions**.
 
 ---
 
