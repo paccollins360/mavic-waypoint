@@ -458,6 +458,7 @@ class MainActivity : AppCompatActivity() {
                 menu.add("Clear waypoints")
                 menu.add(if (isMapExpanded) "Show controls" else "Map only")
                 menu.add("Toggle simulator")
+                menu.add("Sensors State")
                 menu.add("Return to home")
                 setOnMenuItemClickListener { item ->
                     when (item.title) {
@@ -465,6 +466,7 @@ class MainActivity : AppCompatActivity() {
                         "Clear waypoints" -> clearWaypoints()
                         "Map only", "Show controls" -> btnToggleMap.performClick()
                         "Toggle simulator" -> toggleSimulator()
+                        "Sensors State" -> showSensorsDialog()
                         "Return to home" -> findViewById<Button>(R.id.btnRth).performClick()
                     }
                     true
@@ -1218,6 +1220,336 @@ class MainActivity : AppCompatActivity() {
                 updateHomeOverlays()
             }
         }
+    }
+
+    private fun showSensorsDialog() {
+        val fc = getFlightController()
+        if (fc == null) {
+            showToast("Connect Mavic Pro first")
+            return
+        }
+
+        val density = resources.displayMetrics.density
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#171C22"))
+            setPadding((18 * density).toInt(), (12 * density).toInt(),
+                (18 * density).toInt(), (12 * density).toInt())
+        }
+        val title = TextView(this).apply {
+            text = "Sensors State"
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            textAlignment = TextView.TEXT_ALIGNMENT_CENTER
+            setPadding(0, 0, 0, (10 * density).toInt())
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        content.addView(title)
+
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val imuTab = Button(this).apply { text = "IMU" }
+        val compassTab = Button(this).apply { text = "Compass" }
+        tabs.addView(imuTab, LinearLayout.LayoutParams(0, -2, 1f))
+        tabs.addView(compassTab, LinearLayout.LayoutParams(0, -2, 1f))
+        content.addView(tabs)
+
+        val scroll = ScrollView(this)
+        val sensorContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(sensorContainer)
+        content.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        val imuPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val compassPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        sensorContainer.addView(imuPanel)
+        sensorContainer.addView(compassPanel)
+
+        fun selectTab(showImu: Boolean) {
+            imuPanel.visibility = if (showImu) View.VISIBLE else View.GONE
+            compassPanel.visibility = if (showImu) View.GONE else View.VISIBLE
+            imuTab.alpha = if (showImu) 1f else 0.6f
+            compassTab.alpha = if (showImu) 0.6f else 1f
+        }
+        imuTab.setOnClickListener { selectTab(true) }
+        compassTab.setOnClickListener { selectTab(false) }
+        selectTab(true)
+
+        fun sectionTitle(text: String): TextView = TextView(this).apply {
+            this.text = text
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+
+        val imuHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, (12 * density).toInt(), 0, (4 * density).toInt())
+        }
+        imuHead.addView(sectionTitle("Accelerometer"), LinearLayout.LayoutParams(0, -2, 1f))
+        imuHead.addView(sectionTitle("Gyroscope"), LinearLayout.LayoutParams(0, -2, 1f))
+        imuPanel.addView(imuHead)
+
+        fun sensorRow(label: String, statusInitial: String = "Unknown Status"): Pair<TextView, TextView> {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, (5 * density).toInt(), 0, (5 * density).toInt())
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            val left = TextView(this).apply {
+                text = "$label  "
+                setTextColor(Color.WHITE)
+                textSize = 13f
+            }
+            val status = TextView(this).apply {
+                text = statusInitial
+                setTextColor(Color.parseColor("#C6CDD4"))
+                textSize = 12f
+            }
+            row.addView(left)
+            row.addView(status)
+            return left to status
+        }
+
+        val imuRows = listOf(
+            sensorRow("ACC0"),
+            sensorRow("ACC1")
+        )
+        val gyroRows = listOf(
+            sensorRow("GYR0"),
+            sensorRow("GYR1")
+        )
+        val imuGrid = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val accelColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val gyroColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        imuRows.forEach { (label, status) ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(label)
+            row.addView(status)
+            accelColumn.addView(row)
+        }
+        gyroRows.forEach { (label, status) ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(label)
+            row.addView(status)
+            gyroColumn.addView(row)
+        }
+        imuGrid.addView(accelColumn, LinearLayout.LayoutParams(0, -2, 1f))
+        imuGrid.addView(gyroColumn, LinearLayout.LayoutParams(0, -2, 1f))
+        imuPanel.addView(imuGrid)
+
+        val calibrationTitle = TextView(this).apply {
+            text = "IMU Calibration"
+            setTextColor(Color.parseColor("#29B6F6"))
+            textSize = 14f
+            setPadding(0, (22 * density).toInt(), 0, (10 * density).toInt())
+            gravity = android.view.Gravity.CENTER
+        }
+        val imuCalibrate = Button(this).apply { text = "Start IMU Calibration" }
+        imuPanel.addView(calibrationTitle)
+        imuPanel.addView(imuCalibrate, LinearLayout.LayoutParams(-1, -2))
+
+        val compassTitle = TextView(this).apply {
+            text = "Compass"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setPadding(0, (12 * density).toInt(), 0, (4 * density).toInt())
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        compassPanel.addView(compassTitle)
+        val compassStatus = TextView(this).apply {
+            text = "Unknown Status"
+            setTextColor(Color.parseColor("#C6CDD4"))
+            textSize = 13f
+            setPadding(0, (8 * density).toInt(), 0, (8 * density).toInt())
+        }
+        compassPanel.addView(compassStatus)
+        val compassCalibrate = Button(this).apply { text = "Start Compass Calibration" }
+        compassPanel.addView(compassCalibrate)
+
+        fun reflectedValue(obj: Any?, names: Set<String>): Any? {
+            if (obj == null) return null
+            obj.javaClass.methods.forEach { method ->
+                if (method.parameterTypes.isEmpty() && method.name in names) {
+                    try {
+                        return method.invoke(obj)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            return null
+        }
+
+        fun reflectedFirst(obj: Any?, contains: Set<String>): Any? {
+            if (obj == null) return null
+            obj.javaClass.methods
+                .filter { it.parameterTypes.isEmpty() && it.returnType != Void.TYPE }
+                .sortedBy { it.name }
+                .forEach { method ->
+                    if (contains.any { method.name.contains(it, ignoreCase = true) }) {
+                        try {
+                            val value = method.invoke(obj)
+                            if (value != null) return value
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            return null
+        }
+
+        fun statusText(value: Any?): String {
+            if (value == null) return "Unknown Status"
+            val text = value.toString()
+            return text.replace('_', ' ')
+                .split(' ')
+                .joinToString(" ") { word ->
+                    word.lowercase(Locale.US).replaceFirstChar {
+                        if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString()
+                    }
+                }
+        }
+
+        val compass = try {
+            fc.javaClass.getMethod("getCompass").invoke(fc)
+        } catch (_: Exception) {
+            null
+        }
+        val imu = try {
+            fc.javaClass.getMethod("getIMU").invoke(fc)
+        } catch (_: Exception) {
+            null
+        }
+
+        fun attachStateCallback(component: Any?, update: (Any) -> Unit) {
+            if (component == null) return
+            component.javaClass.methods
+                .filter { it.name == "setStateCallback" }
+                .forEach { method ->
+                    val callbackType = method.parameterTypes.firstOrNull { it.isInterface } ?: return@forEach
+                    val proxy = java.lang.reflect.Proxy.newProxyInstance(
+                        callbackType.classLoader,
+                        arrayOf(callbackType)
+                    ) { _, callbackMethod, args ->
+                        if (callbackMethod.name == "onSuccess" && !args.isNullOrEmpty() && args[0] != null) {
+                            val state = args[0]
+                            runOnUiThread {
+                                if (!isDestroyed) update(state)
+                            }
+                        } else if (callbackMethod.name == "onFailure") {
+                            null
+                        } else null
+                    }
+                    try {
+                        method.invoke(component, proxy)
+                    } catch (_: Exception) {
+                    }
+                }
+        }
+
+        attachStateCallback(imu) { state ->
+            val accelerometer = reflectedFirst(state, setOf("Accelerometer"))
+            val gyroscope = reflectedFirst(state, setOf("Gyroscope"))
+            val accelValues = if (accelerometer is java.util.Collection<*>) accelerometer.toList()
+                else if (accelerometer != null) listOf(accelerometer) else emptyList()
+            val gyroValues = if (gyroscope is java.util.Collection<*>) gyroscope.toList()
+                else if (gyroscope != null) listOf(gyroscope) else emptyList()
+            imuRows.forEachIndexed { index, (_, status) ->
+                status.text = statusText(accelValues.getOrNull(index))
+            }
+            gyroRows.forEachIndexed { index, (_, status) ->
+                status.text = statusText(gyroValues.getOrNull(index))
+            }
+            if (accelerometer == null && gyroscope == null) {
+                val bias = reflectedFirst(state, setOf("Bias"))
+                if (bias != null) {
+                    imuRows[0].second.text = bias.toString()
+                }
+                val calibrating = reflectedValue(state, setOf("isCalibrating", "isCalibrationInProgress"))
+                if (calibrating == true) calibrationTitle.text = "IMU Calibration in progress"
+            } else {
+                val hasError = reflectedFirst(state, setOf("Error"))
+                if (hasError == true) calibrationTitle.text = "IMU Calibration has an error"
+            }
+        }
+
+        attachStateCallback(compass) { state ->
+            val heading = reflectedFirst(state, setOf("Heading"))
+            val calibrating = reflectedValue(state, setOf("isCalibrating", "isCalibrationInProgress"))
+            val hasError = reflectedValue(state, setOf("hasError"))
+            compassStatus.text = when {
+                hasError == true -> "Compass Sensor Error"
+                calibrating == true -> "Compass Calibration in Progress"
+                heading != null -> "Heading ${heading.toString()}\u00B0"
+                else -> "Connected"
+            }
+        }
+
+        imuCalibrate.setOnClickListener {
+            var started = false
+            fc.javaClass.methods
+                .filter { it.name == "startIMUCalibration" && it.parameterTypes.isNotEmpty() }
+                .forEach { method ->
+                    val callbackType = method.parameterTypes.firstOrNull()
+                    if (callbackType != null) {
+                        val proxy = java.lang.reflect.Proxy.newProxyInstance(
+                            callbackType.classLoader,
+                            arrayOf(callbackType)
+                        ) { _, callbackMethod, args ->
+                            if (callbackMethod.name == "onSuccess") {
+                                runOnUiThread { calibrationTitle.text = "IMU Calibration started" }
+                            } else if (callbackMethod.name == "onFailure" && !args.isNullOrEmpty()) {
+                                runOnUiThread { calibrationTitle.text = "IMU Calibration failed" }
+                            }
+                            null
+                        }
+                        try {
+                            method.invoke(fc, proxy)
+                            started = true
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            if (!started) showToast("IMU calibration is unavailable")
+        }
+
+        compassCalibrate.setOnClickListener {
+            var started = false
+            if (compass != null) {
+                compass.javaClass.methods
+                    .filter { it.name == "startCalibration" && it.parameterTypes.isNotEmpty() }
+                    .forEach { method ->
+                        val callbackType = method.parameterTypes.firstOrNull()
+                        if (callbackType != null) {
+                            val proxy = java.lang.reflect.Proxy.newProxyInstance(
+                                callbackType.classLoader,
+                                arrayOf(callbackType)
+                            ) { _, callbackMethod, args ->
+                                if (callbackMethod.name == "onSuccess") {
+                                    runOnUiThread { compassStatus.text = "Compass calibration started" }
+                                } else if (callbackMethod.name == "onFailure") {
+                                    runOnUiThread { compassStatus.text = "Compass calibration failed" }
+                                }
+                                null
+                            }
+                            try {
+                                method.invoke(compass, proxy)
+                                started = true
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+            }
+            if (!started) showToast("Compass calibration is unavailable")
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setView(content)
+            .setNegativeButton("CLOSE", null)
+            .show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.88).toInt(),
+            (resources.displayMetrics.heightPixels * 0.78).toInt()
+        )
     }
 
     private fun getFlightController(): FlightController? {
