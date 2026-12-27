@@ -217,6 +217,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupButtons() {
+        findViewById<Button>(R.id.btnUnlockLicenses).setOnClickListener {
+            val sdk = DJISDKManager.getInstance()
+            val manager = if (sdk.hasSDKRegistered()) sdk.flyZoneManager else null
+            if (manager == null) {
+                showToast("DJI SDK must be registered before managing licenses")
+            } else {
+                UnlockLicenseDialog(this, manager).show()
+            }
+        }
         findViewById<Button>(R.id.btnEditWaypoint).setOnClickListener {
             selectedWaypointIndex?.takeIf { it in waypoints.indices }?.let { showWaypointDialog(it) }
         }

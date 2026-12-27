@@ -281,6 +281,15 @@
                 android:textColor="#FFFFFF" />
         </LinearLayout>
 
+        <Button
+            android:id="@+id/btnUnlockLicenses"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:text="DJI unlocking licenses"
+            android:textSize="11sp"
+            android:backgroundTint="#455A64"
+            android:textColor="#FFFFFF" />
+
     </LinearLayout>
 
 </LinearLayout>

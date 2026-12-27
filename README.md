@@ -60,6 +60,8 @@ Tap a waypoint for a summary of its coordinates, altitude, speed and actions; ta
 
 The optional front-light setting is phone-controlled, not an onboard action. Set its delay (0–90 seconds) from reported waypoint arrival; to approximate a change after a stay, use the stay duration as the delay. Arrival reports, onboard action timing, and command delivery can vary, so the change may occur before or after the stay or after the aircraft departs. It requires an active connection and the app to remain open. Pending light changes are cancelled if the mission pauses, stops or ends, or the screen closes; they are not retried on resume. Edits made after uploading apply to the next mission upload, not the mission already loaded on the aircraft. Test actions in the simulator before flying.
 
+**DJI unlocking licenses** displays licenses from the connected aircraft or the signed-in DJI account. Sign in, refresh the account list, and explicitly sync the matching DJI-issued licenses to a connected, grounded aircraft; use the aircraft list to enable or disable a license. DJI SDK support depends on aircraft and firmware, and only one custom license can be enabled at a time. Obtain licenses through DJI and the necessary airspace authorizations separately. This feature does not create licenses or guarantee that third-party licenses are supported.
+
 ---
 
 ## Phone-Only Option: Free Cloud Build with GitHub Actions (No Computer Needed)
