@@ -22,6 +22,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CompoundButton
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
@@ -68,8 +69,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvConnectionStatus: TextView
     private lateinit var tvTelemetry: TextView
     private lateinit var tvMissionState: TextView
+    private lateinit var mapCompass: MapCompassView
     private lateinit var mapView: MapView
-    private lateinit var statusPanel: View
     private lateinit var controlsPanel: View
     private lateinit var btnToggleMap: Button
     private lateinit var etAltitude: EditText
@@ -96,6 +97,9 @@ class MainActivity : AppCompatActivity() {
     private var lastAltitude: Double? = null
     private var lastSpeed: Double? = null
     private var lastSatelliteCount: Int? = null
+    private var uplinkQuality: Int? = null
+    private var downlinkQuality: Int? = null
+    private var linkGeneration = 0
 
     private data class PlannedWaypoint(
         val point: GeoPoint,
@@ -119,7 +123,7 @@ class MainActivity : AppCompatActivity() {
     private var batteryPercent = -1
     private var isPaused = false
     private var isSimulatorOn = false
-    private var isMapExpanded = false
+    private var isMapExpanded = true
 
     private val sdkListener = object : MApplication.SdkListener {
         override fun onStatus(message: String) {
@@ -131,6 +135,11 @@ class MainActivity : AppCompatActivity() {
                 lastAltitude = null
                 lastSpeed = null
                 lastSatelliteCount = null
+                uplinkQuality = null
+                downlinkQuality = null
+                linkGeneration++
+                mapCompass.heading = null
+                mapCompass.contentDescription = getString(R.string.aircraft_heading_unavailable)
                 lastWarningAt = 0L
                 lastWarningKinds = emptySet()
                 lastSpeechAt = 0L
@@ -141,7 +150,7 @@ class MainActivity : AppCompatActivity() {
                 droneMarker = null
                 updateHomeOverlays()
                 tvFlightWarning.visibility = View.GONE
-                tvTelemetry.text = "Aircraft disconnected"
+                updateTelemetry()
             }
         }
 
@@ -214,8 +223,8 @@ class MainActivity : AppCompatActivity() {
         tvConnectionStatus = findViewById(R.id.tvConnectionStatus)
         tvTelemetry = findViewById(R.id.tvTelemetry)
         tvMissionState = findViewById(R.id.tvMissionState)
+        mapCompass = findViewById(R.id.mapCompass)
         mapView = findViewById(R.id.mapView)
-        statusPanel = findViewById(R.id.statusPanel)
         controlsPanel = findViewById(R.id.controlsPanel)
         btnToggleMap = findViewById(R.id.btnToggleMap)
         etAltitude = findViewById(R.id.etAltitude)
@@ -230,6 +239,8 @@ class MainActivity : AppCompatActivity() {
 
         setupMap()
         setupButtons()
+        isMapExpanded = savedInstanceState?.getBoolean("map_expanded", true) ?: true
+        updateMissionControlsVisibility()
         checkAndRequestPermissions()
         MApplication.sdkClassLoaderError?.let { error ->
             val dialog = AlertDialog.Builder(this)
@@ -363,20 +374,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateTelemetry() {
-        val altitude = lastAltitude
-        val speed = lastSpeed
-        val satellites = lastSatelliteCount
-        if (altitude == null || speed == null || satellites == null) return
-        val battery = if (batteryPercent >= 0) "$batteryPercent%" else "--%"
+        val battery = if (batteryPercent >= 0) "$batteryPercent%" else "--"
+        val satellites = lastSatelliteCount?.toString() ?: "--"
+        val uplink = uplinkQuality?.let { "$it%" } ?: "--"
+        val downlink = downlinkQuality?.let { "$it%" } ?: "--"
+        val altitude = lastAltitude?.let {
+            String.format(Locale.US, "%.1f %s", displaySettings.distance(it), displaySettings.distanceUnit)
+        } ?: "--"
+        val speed = lastSpeed?.let {
+            String.format(Locale.US, "%.1f %s", displaySettings.speed(it), displaySettings.speedUnit)
+        } ?: "--"
         val position = lastPosition
         val coordinates = if (displaySettings.showCoordinates && position != null) {
             String.format(Locale.US, "  |  %.5f, %.5f", position.latitude, position.longitude)
         } else ""
-        tvTelemetry.text = String.format(
-            Locale.US, "Bat: %s  |  Sats: %d  |  Alt: %.1f %s  |  Spd: %.1f %s%s",
-            battery, satellites, displaySettings.distance(altitude), displaySettings.distanceUnit,
-            displaySettings.speed(speed), displaySettings.speedUnit, coordinates
-        )
+        tvTelemetry.text = "GPS $satellites  |  RC $uplink  |  HD $downlink  |  BAT $battery  |  ALT $altitude  |  SPD $speed$coordinates"
     }
 
     private fun updateFlightWarning(): Boolean {
@@ -477,13 +489,33 @@ class MainActivity : AppCompatActivity() {
 
         btnToggleMap.setOnClickListener {
             isMapExpanded = !isMapExpanded
-            val panelVisibility = if (isMapExpanded) View.GONE else View.VISIBLE
-            statusPanel.visibility = panelVisibility
-            controlsPanel.visibility = panelVisibility
-            btnToggleMap.setText(
-                if (isMapExpanded) R.string.show_controls else R.string.map_only
-            )
-            mapView.requestLayout()
+            updateMissionControlsVisibility()
+        }
+
+        findViewById<Button>(R.id.btnNorth).setOnClickListener {
+            mapView.mapOrientation = 0f
+        }
+
+        findViewById<Button>(R.id.btnLayers).setOnClickListener { anchor ->
+            PopupMenu(this, anchor).apply {
+                MapSource.values().forEach { menu.add(it.label) }
+                setOnMenuItemClickListener { item ->
+                    val source = MapSource.values().firstOrNull { it.label == item.title }
+                    if (source != null) {
+                        val token = getSharedPreferences("mapbox", MODE_PRIVATE)
+                            .getString("public_token", "").orEmpty()
+                        if (source == MapSource.MAPBOX && !isMapboxPublicToken(token)) {
+                            showToast("Add a Mapbox public token in Settings first")
+                        } else {
+                            displaySettings = displaySettings.copy(mapSource = source)
+                            displaySettings.save(this@MainActivity)
+                            applyMapSource()
+                        }
+                    }
+                    true
+                }
+                show()
+            }
         }
 
         findViewById<Button>(R.id.btnLocate).setOnClickListener {
@@ -492,6 +524,15 @@ class MainActivity : AppCompatActivity() {
                 mapView.controller.setZoom(18.0)
             } else {
                 showToast("Waiting for drone GPS lock...")
+            }
+        }
+
+        findViewById<Button>(R.id.btnLocateHome).setOnClickListener {
+            val home = homePoint
+            if (home == null) {
+                showToast("Home point unavailable")
+            } else {
+                mapView.controller.animateTo(home)
             }
         }
 
@@ -1046,7 +1087,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     if (err == null) {
                         isSimulatorOn = true
-                        btnSimulator.text = "Sim: ON"
+                        btnSimulator.text = "ON"
                         showToast("Simulator ON (props will NOT spin)")
                     } else {
                         showToast("Sim start error: ${err.description}")
@@ -1058,7 +1099,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     if (err == null) {
                         isSimulatorOn = false
-                        btnSimulator.text = "Sim: OFF"
+                        btnSimulator.text = "SIM"
                         showToast("Simulator OFF. Restart drone before real flight.")
                     } else {
                         showToast("Sim stop error: ${err.description}")
@@ -1154,10 +1195,31 @@ class MainActivity : AppCompatActivity() {
     private fun attachTelemetryListeners() {
         val aircraft = DJISDKManager.getInstance().product as? Aircraft ?: return
 
+        val generation = ++linkGeneration
+        uplinkQuality = null
+        downlinkQuality = null
+        updateTelemetry()
+        aircraft.airLink?.setUplinkSignalQualityCallback { quality ->
+            runOnUiThread {
+                if (!isDestroyed && generation == linkGeneration) {
+                    uplinkQuality = quality.takeIf { it in 0..100 }
+                    updateTelemetry()
+                }
+            }
+        }
+        aircraft.airLink?.setDownlinkSignalQualityCallback { quality ->
+            runOnUiThread {
+                if (!isDestroyed && generation == linkGeneration) {
+                    downlinkQuality = quality.takeIf { it in 0..100 }
+                    updateTelemetry()
+                }
+            }
+        }
+
         aircraft.battery?.setStateCallback { state: BatteryState ->
             val percentage = state.chargeRemainingInPercent
             runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
+                if (isDestroyed || generation != linkGeneration) return@runOnUiThread
                 batteryPercent = percentage.takeIf { it in 0..100 } ?: -1
                 updateTelemetry()
                 updateFlightWarning()
@@ -1173,6 +1235,7 @@ class MainActivity : AppCompatActivity() {
             val lat = loc.latitude
             val lng = loc.longitude
             val satellites = state.satelliteCount
+            val heading = state.attitude.yaw.toFloat().takeIf { it.isFinite() }
             val reportedHome = state.homeLocation
             val home = if (state.isHomeLocationSet && reportedHome != null &&
                 isValidLatLng(reportedHome.latitude, reportedHome.longitude)) {
@@ -1180,12 +1243,19 @@ class MainActivity : AppCompatActivity() {
             } else null
 
             runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
+                if (isDestroyed || generation != linkGeneration) return@runOnUiThread
                 droneLat = lat
                 droneLng = lng
                 lastAltitude = alt.takeIf { it.isFinite() }
                 lastSpeed = spd.takeIf { it.isFinite() }
                 lastSatelliteCount = satellites.takeIf { it >= 0 }
+                mapCompass.heading = heading
+                mapCompass.contentDescription = if (heading == null) {
+                    getString(R.string.aircraft_heading_unavailable)
+                } else {
+                    val degrees = ((heading % 360f + 360f) % 360f).toInt()
+                    getString(R.string.aircraft_heading, degrees)
+                }
                 homePoint = home
                 lastPosition = if (isValidLatLng(lat, lng)) GeoPoint(lat, lng) else null
                 updateTelemetry()
@@ -1289,11 +1359,6 @@ class MainActivity : AppCompatActivity() {
         imuPanel.addView(imuHead)
 
         fun sensorRow(label: String, statusInitial: String = "Unknown Status"): Pair<TextView, TextView> {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, (5 * density).toInt(), 0, (5 * density).toInt())
-                gravity = android.view.Gravity.CENTER_VERTICAL
-            }
             val left = TextView(this).apply {
                 text = "$label  "
                 setTextColor(Color.WHITE)
@@ -1304,8 +1369,6 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(Color.parseColor("#C6CDD4"))
                 textSize = 12f
             }
-            row.addView(left)
-            row.addView(status)
             return left to status
         }
 
@@ -1605,6 +1668,29 @@ class MainActivity : AppCompatActivity() {
 
     private fun showToast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun updateMissionControlsVisibility() {
+        controlsPanel.visibility = if (isMapExpanded) View.GONE else View.VISIBLE
+        btnToggleMap.setText(if (isMapExpanded) R.string.show_controls else R.string.map_only)
+        btnToggleMap.contentDescription = getString(
+            if (isMapExpanded) R.string.show_mission_controls else R.string.hide_mission_controls
+        )
+        val density = resources.displayMetrics.density
+        fun setBottomMargin(view: View, marginDp: Int) {
+            val params = view.layoutParams as FrameLayout.LayoutParams
+            params.bottomMargin = (marginDp * density).toInt()
+            view.layoutParams = params
+        }
+        setBottomMargin(tvMissionState, if (isMapExpanded) 28 else 94)
+        setBottomMargin(mapCompass, if (isMapExpanded) 24 else 110)
+        setBottomMargin(ivMapboxLogo, if (isMapExpanded) 4 else 90)
+        setBottomMargin(tvMapAttribution, if (isMapExpanded) 4 else 86)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("map_expanded", isMapExpanded)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {

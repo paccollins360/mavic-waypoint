@@ -6,6 +6,8 @@ No Google Maps API key or credit card is required—only one free **DJI App Key*
 
 ## Map and speech settings
 
+The flight screen opens in map view. Use **Mission** to show the altitude, speed, mission and flight controls (scroll the controls horizontally on smaller screens), and **Hide** to return to the map. The left toolbar centers the aircraft or reported home point, clears waypoints, toggles the simulator, and starts return-to-home. The top map controls reset north-up and select a map layer. The top bar shows available telemetry including remote-control uplink (RC) and video downlink (HD) quality; the lower-left compass shows the aircraft's reported heading. Missing readings are shown as `--`.
+
 Open **Settings** for General and Speech options. The map can use OpenStreetMap streets, USGS National Map aerial imagery (United States coverage), or Mapbox satellite imagery. To use Mapbox, select **Mapbox satellite**, enter your Mapbox **public** (`pk.`) token in **Mapbox public token**, and save. The token is stored in the app's private preferences on the device, not in the repository; paste it again to replace it. Mapbox usage is subject to its account limits, pricing and terms. All map sources require internet for uncached tiles.
 
 Auto zoom periodically fits the aircraft and its reported home point. The safe-area radius draws an informational circle around the reported home point; **it does not prevent flight or replace DJI's safety limits**. Home orientation draws a line between the aircraft and home. Both need a valid home point from the aircraft.
@@ -61,7 +63,7 @@ If the app reports a DJI SDK class-loading error, the installer returning withou
 2. Power on your **Mavic Pro** and remote controller, and connect your phone to the controller.
 3. Keep the phone on Wi-Fi or cellular data the very first time so DJI can activate the SDK key.
 4. Wait until the top bar reads `Connected: Mavic Pro`.
-5. **Indoors test:** Tap **Sim: ON**, drop 2–3 waypoints on the map, and tap **Upload & Fly** — the app will fly virtually with **no propellers spinning**.
+5. **Indoors test:** Tap **SIM**, confirm it changes to **ON**, drop 2–3 waypoints on the map, open **Mission**, and tap **Upload & Fly** — the app will fly virtually with **no propellers spinning**.
 6. **Real outdoor flight:** Flip controller to **P-mode**, stay in an open field within line of sight, set a safe altitude (e.g., 30 m), and keep a thumb on the controller's **Pause / Sport** switch for instant manual takeover.
 
 On the map, blue six-point stars mark waypoints and an orange pitchfork marks the drone.

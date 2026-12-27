@@ -12,30 +12,29 @@
     <LinearLayout
         android:id="@+id/statusPanel"
         android:layout_width="match_parent"
-        android:layout_height="58dp"
+        android:layout_height="50dp"
         android:layout_gravity="top"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:background="#E611151B"
-        android:paddingStart="14dp"
-        android:paddingEnd="8dp">
+        android:background="#ED020A0D"
+        android:paddingStart="8dp"
+        android:paddingEnd="4dp">
 
         <TextView
-            android:layout_width="42dp"
-            android:layout_height="42dp"
+            android:layout_width="48dp"
+            android:layout_height="match_parent"
             android:gravity="center"
             android:text="MW"
             android:textColor="#FFFFFF"
             android:textStyle="bold"
-            android:textSize="14sp"
-            android:background="#1A73E8" />
+            android:textSize="14sp" />
 
         <TextView
             android:id="@+id/tvConnectionStatus"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="8dp"
             android:text="Disconnected"
             android:textColor="#FFFFFF"
             android:textStyle="bold"
@@ -48,8 +47,8 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="2"
-            android:layout_marginEnd="10dp"
-            android:text="Telemetry unavailable"
+            android:layout_marginEnd="4dp"
+            android:text="GPS --  |  RC --  |  HD --  |  BAT --  |  ALT --  |  SPD --"
             android:textColor="#CFD8DC"
             android:textSize="12sp"
             android:maxLines="2"
@@ -57,8 +56,10 @@
 
         <Button
             android:id="@+id/btnSettings"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
+            style="@style/FlightOverlayButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:contentDescription="@string/settings"
             android:text="&#9881;"
             android:textColor="#FFFFFF"
             android:textSize="16sp"
@@ -66,40 +67,57 @@
 
         <Button
             android:id="@+id/btnMenu"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
-            android:layout_marginStart="4dp"
-            android:text="&#8942;"
+            style="@style/FlightOverlayButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:contentDescription="@string/menu"
+            android:text="&#8943;"
             android:textColor="#FFFFFF"
             android:textSize="20sp"
             android:backgroundTint="#242B33" />
     </LinearLayout>
 
     <LinearLayout
-        android:layout_width="62dp"
+        android:layout_width="56dp"
         android:layout_height="wrap_content"
         android:layout_gravity="start|center_vertical"
-        android:layout_marginTop="18dp"
+        android:layout_marginTop="30dp"
         android:orientation="vertical"
         android:gravity="center"
-        android:background="#B80B1015"
+        android:background="#99000B10"
         android:paddingTop="8dp"
         android:paddingBottom="8dp">
 
         <Button
             android:id="@+id/btnLocate"
+            style="@style/FlightOverlayButton"
             android:layout_width="48dp"
             android:layout_height="48dp"
+            android:contentDescription="@string/center_aircraft"
             android:text="&#9678;"
             android:textSize="21sp"
             android:textColor="#FFFFFF"
             android:backgroundTint="#242B33" />
 
         <Button
-            android:id="@+id/btnClear"
+            android:id="@+id/btnLocateHome"
+            style="@style/FlightOverlayButton"
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_marginTop="4dp"
+            android:contentDescription="@string/center_home"
+            android:text="HOME"
+            android:textSize="9sp"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#242B33" />
+
+        <Button
+            android:id="@+id/btnClear"
+            style="@style/FlightOverlayButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginTop="4dp"
+            android:contentDescription="@string/clear_waypoints"
             android:text="CLR"
             android:textSize="10sp"
             android:textColor="#FFFFFF"
@@ -107,9 +125,11 @@
 
         <Button
             android:id="@+id/btnSimulator"
+            style="@style/FlightOverlayButton"
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_marginTop="4dp"
+            android:contentDescription="@string/toggle_simulator"
             android:text="SIM"
             android:textSize="10sp"
             android:textStyle="bold"
@@ -118,9 +138,11 @@
 
         <Button
             android:id="@+id/btnRth"
+            style="@style/FlightOverlayButton"
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_marginTop="4dp"
+            android:contentDescription="@string/return_to_home"
             android:text="RTH"
             android:textSize="10sp"
             android:textColor="#FFFFFF"
@@ -128,19 +150,65 @@
     </LinearLayout>
 
     <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="56dp"
+        android:layout_marginEnd="4dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnNorth"
+            style="@style/FlightOverlayButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:contentDescription="@string/north_up"
+            android:text="N"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#D9000B10" />
+
+        <Button
+            android:id="@+id/btnLayers"
+            style="@style/FlightOverlayButton"
+            android:layout_width="64dp"
+            android:layout_height="48dp"
+            android:contentDescription="@string/map_layers"
+            android:text="@string/layers"
+            android:textSize="10sp"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#D9000B10" />
+
+        <Button
+            android:id="@+id/btnToggleMap"
+            style="@style/FlightOverlayButton"
+            android:layout_width="76dp"
+            android:layout_height="48dp"
+            android:contentDescription="@string/show_mission_controls"
+            android:text="@string/show_controls"
+            android:textSize="10sp"
+            android:backgroundTint="#D9000B10"
+            android:textColor="#FFFFFF" />
+    </LinearLayout>
+
+    <HorizontalScrollView
         android:id="@+id/controlsPanel"
         android:layout_width="match_parent"
         android:layout_height="86dp"
         android:layout_gravity="bottom"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
         android:background="#E611151B"
-        android:padding="8dp">
+        android:fillViewport="true"
+        android:visibility="gone">
 
         <LinearLayout
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:padding="8dp">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
             android:orientation="horizontal"
             android:gravity="center_vertical">
             <TextView
@@ -216,19 +284,17 @@
             android:textSize="11sp"
             android:backgroundTint="#B52C36"
             android:textColor="#FFFFFF" />
-    </LinearLayout>
+        </LinearLayout>
+    </HorizontalScrollView>
 
-    <Button
-        android:id="@+id/btnToggleMap"
-        android:layout_width="96dp"
-        android:layout_height="38dp"
-        android:layout_gravity="top|end"
-        android:layout_marginTop="66dp"
-        android:layout_marginEnd="8dp"
-        android:text="@string/map_only"
-        android:textSize="11sp"
-        android:backgroundTint="#B8242B33"
-        android:textColor="#FFFFFF" />
+    <com.mavicwaypoint.MapCompassView
+        android:id="@+id/mapCompass"
+        android:layout_width="88dp"
+        android:layout_height="88dp"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="8dp"
+        android:layout_marginBottom="24dp"
+        android:contentDescription="@string/aircraft_heading_unavailable" />
 
     <TextView
         android:id="@+id/tvMissionState"
@@ -236,7 +302,7 @@
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|start"
         android:layout_marginStart="100dp"
-        android:layout_marginBottom="94dp"
+        android:layout_marginBottom="28dp"
         android:padding="7dp"
         android:text="Tap the map to add waypoints"
         android:textColor="#FFFFFF"
@@ -249,7 +315,7 @@
         android:layout_height="21dp"
         android:layout_gravity="bottom|start"
         android:layout_marginStart="4dp"
-        android:layout_marginBottom="90dp"
+        android:layout_marginBottom="4dp"
         android:contentDescription="Mapbox"
         android:src="@drawable/mapbox_logo_icon"
         android:visibility="gone" />
@@ -259,7 +325,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
-        android:layout_marginBottom="86dp"
+        android:layout_marginBottom="4dp"
         android:background="#CC000000"
         android:padding="4dp"
         android:textColor="#FFFFFF"
