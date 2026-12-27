@@ -76,6 +76,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvConnectionStatus: TextView
     private lateinit var tvTelemetry: TextView
     private lateinit var tvMissionState: TextView
+    private lateinit var routeDistancePanel: View
+    private lateinit var tvRouteDistanceTotal: TextView
+    private lateinit var tvRouteDistanceLegs: TextView
     private lateinit var mapView: MapView
     private lateinit var statusPanel: View
     private lateinit var controlsPanel: View
@@ -272,6 +275,9 @@ class MainActivity : AppCompatActivity() {
         tvConnectionStatus = findViewById(R.id.tvConnectionStatus)
         tvTelemetry = findViewById(R.id.tvTelemetry)
         tvMissionState = findViewById(R.id.tvMissionState)
+        routeDistancePanel = findViewById(R.id.routeDistancePanel)
+        tvRouteDistanceTotal = findViewById(R.id.tvRouteDistanceTotal)
+        tvRouteDistanceLegs = findViewById(R.id.tvRouteDistanceLegs)
         mapView = findViewById(R.id.mapView)
         statusPanel = findViewById(R.id.statusPanel)
         controlsPanel = findViewById(R.id.controlsPanel)
@@ -746,6 +752,7 @@ class MainActivity : AppCompatActivity() {
                 menu.add("Center aircraft")
                 menu.add("Clear waypoints")
                 menu.add("Set home point")
+                menu.add("Unlocking licenses")
                 menu.add("Save mission")
                 menu.add("Load mission")
                 menu.add("Manage missions")
@@ -757,6 +764,7 @@ class MainActivity : AppCompatActivity() {
                         "Center aircraft" -> findViewById<Button>(R.id.btnLocate).performClick()
                         "Clear waypoints" -> confirmClearWaypoints()
                         "Set home point" -> showHomePointOptions()
+                        "Unlocking licenses" -> UnlockLicensesDialog(this@MainActivity).show()
                         "Save mission" -> showSaveMissionDialog()
                         "Load mission" -> showLoadMissionDialog()
                         "Manage missions" -> showManageMissionsDialog()
@@ -1067,6 +1075,7 @@ class MainActivity : AppCompatActivity() {
                     satelliteWarningCount = newSatellites
                 )
                 displaySettings.save(this)
+                updateRouteDistances()
                 lastHomePoint = null
                 lastAutoZoomAt = 0L
                 applyMapSource()
@@ -1128,6 +1137,7 @@ class MainActivity : AppCompatActivity() {
         waypointMarkers.clear()
         pathLine?.let { mapView.overlays.remove(it) }
         pathLine = null
+        updateRouteDistances()
         activeMissionName = null
         missionDirty = false
         savedMissionSnapshot = null
@@ -1538,6 +1548,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun redrawPathLine() {
         pathLine?.let { mapView.overlays.remove(it) }
+        pathLine = null
         if (waypoints.size >= 2) {
             pathLine = Polyline(mapView).apply {
                 setPoints(waypoints.map { it.point })
@@ -1546,6 +1557,18 @@ class MainActivity : AppCompatActivity() {
             }
             mapView.overlays.add(pathLine)
         }
+        updateRouteDistances()
+        mapView.invalidate()
+    }
+
+    private fun updateRouteDistances() {
+        val legs = waypoints.zipWithNext { from, to ->
+            from.point.distanceToAsDouble(to.point)
+        }
+        routeDistancePanel.visibility = if (legs.isEmpty()) View.GONE else View.VISIBLE
+        val text = formatRouteDistances(legs, displaySettings)
+        tvRouteDistanceTotal.text = text.total
+        tvRouteDistanceLegs.text = text.legs
     }
 
     private fun showWaypointDialog(waypointIndex: Int) {

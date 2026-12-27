@@ -39,6 +39,21 @@ class FlightDisplaySettingsTest {
     }
 
     @Test
+    fun routeDistancesShowEachLegAndCombinedDistanceInSelectedUnits() {
+        val metric = formatRouteDistances(listOf(100.0, 250.0), FlightDisplaySettings())
+        assertEquals("Route total: 350.0 m", metric.total)
+        assertEquals("WP 1 → 2: 100.0 m\nWP 2 → 3: 250.0 m", metric.legs)
+
+        val imperial = formatRouteDistances(
+            listOf(100.0, 250.0),
+            FlightDisplaySettings(units = DisplayUnits.IMPERIAL)
+        )
+        assertEquals("Route total: 1148.3 ft", imperial.total)
+        assertEquals("WP 1 → 2: 328.1 ft\nWP 2 → 3: 820.2 ft", imperial.legs)
+        assertEquals("", formatRouteDistances(emptyList(), FlightDisplaySettings()).legs)
+    }
+
+    @Test
     fun warningsUseStrictThresholdsAndIgnoreUnknownValues() {
         val settings = FlightDisplaySettings(batteryWarningPercent = 50, satelliteWarningCount = 6)
         assertTrue(settings.warnings(-1, null).isEmpty())
