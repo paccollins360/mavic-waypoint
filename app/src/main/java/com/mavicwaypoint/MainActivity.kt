@@ -5,9 +5,14 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.preference.PreferenceManager
 import android.speech.tts.TextToSpeech
@@ -61,6 +66,8 @@ import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -80,6 +87,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvMapAttribution: TextView
     private lateinit var ivMapboxLogo: ImageView
     private lateinit var tvFlightWarning: TextView
+    private lateinit var tvLocationStatus: TextView
     private lateinit var displaySettings: FlightDisplaySettings
     private var speech: TextToSpeech? = null
     private var speechReady = false
@@ -91,6 +99,49 @@ class MainActivity : AppCompatActivity() {
     private var safeArea: Polygon? = null
     private var homeLine: Polyline? = null
     private var homePoint: GeoPoint? = null
+    private var homeMarker: Marker? = null
+    private var controllerMarker: Marker? = null
+    private var aircraftHomeArea: Polygon? = null
+    private var phoneHomeArea: Polygon? = null
+    private var controllerLocation: Location? = null
+    private var selectingHomeOnMap = false
+    private var homeUpdatePending = false
+    private var homeUpdateSequence = 0L
+    private val homeSelectionOverlay = MapEventsOverlay(object : MapEventsReceiver {
+        override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
+            endHomeMapSelection()
+            confirmHomePoint(p, "selected map location")
+            return true
+        }
+
+        override fun longPressHelper(p: GeoPoint): Boolean = true
+    })
+    private val locationHandler = Handler(Looper.getMainLooper())
+    private val locationManager by lazy { getSystemService(LOCATION_SERVICE) as LocationManager }
+    private val locationRefresh = object : Runnable {
+        override fun run() {
+            updateControllerMarker()
+            locationHandler.postDelayed(this, 5_000L)
+        }
+    }
+    private val controllerLocationListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            if (!activityVisible) return
+            controllerLocation = location
+            updateControllerMarker()
+        }
+
+        override fun onProviderDisabled(provider: String) {
+            controllerLocation = null
+            updateControllerMarker()
+        }
+
+        override fun onProviderEnabled(provider: String) {
+            updateControllerMarker()
+        }
+        @Deprecated("Deprecated in Android")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+    }
     private var lastHomePoint: GeoPoint? = null
     private var lastPosition: GeoPoint? = null
     private var lastAltitude: Double? = null
@@ -120,11 +171,15 @@ class MainActivity : AppCompatActivity() {
     private var isPaused = false
     private var isSimulatorOn = false
     private var isMapExpanded = false
+    private var activeMissionName: String? = null
+    private var missionDirty = false
 
     private val sdkListener = object : MApplication.SdkListener {
         override fun onStatus(message: String) {
             tvConnectionStatus.text = message
             if (message == "Aircraft disconnected") {
+                homeUpdatePending = false
+                homeUpdateSequence++
                 batteryPercent = -1
                 homePoint = null
                 lastPosition = null
@@ -161,6 +216,7 @@ class MainActivity : AppCompatActivity() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
+        if (activityVisible) startControllerLocationUpdates()
         if (requiredPermissions.all {
                 ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
             }) {
@@ -226,6 +282,7 @@ class MainActivity : AppCompatActivity() {
         tvMapAttribution = findViewById(R.id.tvMapAttribution)
         ivMapboxLogo = findViewById(R.id.ivMapboxLogo)
         tvFlightWarning = findViewById(R.id.tvFlightWarning)
+        tvLocationStatus = findViewById(R.id.tvLocationStatus)
         displaySettings = FlightDisplaySettings.load(this)
 
         setupMap()
@@ -250,7 +307,12 @@ class MainActivity : AppCompatActivity() {
 
         val eventsReceiver = object : MapEventsReceiver {
             override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
-                addWaypoint(p)
+                if (selectingHomeOnMap) {
+                    endHomeMapSelection()
+                    confirmHomePoint(p, "selected map location")
+                } else {
+                    addWaypoint(p)
+                }
                 return true
             }
 
@@ -324,6 +386,215 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun startControllerLocationUpdates() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) !=
+            PackageManager.PERMISSION_GRANTED) {
+            updateControllerMarker()
+            return
+        }
+        if (!locationManager.allProviders.contains(LocationManager.GPS_PROVIDER)) {
+            updateControllerMarker()
+            return
+        }
+        try {
+            locationManager.removeUpdates(controllerLocationListener)
+            locationManager.requestLocationUpdates(
+                LocationManager.GPS_PROVIDER, 2_000L, 1f, controllerLocationListener,
+                Looper.getMainLooper()
+            )
+        } catch (error: SecurityException) {
+            Log.w("MainActivity", "Phone GPS permission unavailable", error)
+            showToast("Phone GPS permission unavailable")
+        }
+        updateControllerMarker()
+    }
+
+    private fun freshControllerLocation(): Location? {
+        if (!activityVisible ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) !=
+            PackageManager.PERMISSION_GRANTED ||
+            !locationManager.allProviders.contains(LocationManager.GPS_PROVIDER) ||
+            !locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) return null
+        val fix = controllerLocation ?: return null
+        return fix.takeIf {
+            controllerLocationIsFresh(
+                it.latitude, it.longitude, it.elapsedRealtimeNanos / 1_000_000L,
+                SystemClock.elapsedRealtime()
+            )
+        }
+    }
+
+    private fun updateControllerMarker() {
+        val fix = freshControllerLocation()
+        if (fix == null) {
+            controllerMarker?.let { mapView.overlays.remove(it) }
+            controllerMarker = null
+        } else {
+            if (controllerMarker == null) {
+                controllerMarker = Marker(mapView).apply {
+                    title = "Controller (phone GPS)"
+                    icon = ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_controller_location)
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                }
+                mapView.overlays.add(controllerMarker)
+            }
+            controllerMarker?.position = GeoPoint(fix.latitude, fix.longitude)
+            controllerMarker?.snippet = if (fix.hasAccuracy()) {
+                "Phone GPS accuracy: ${"%.0f".format(Locale.US, fix.accuracy)} m"
+            } else {
+                "Phone GPS accuracy unknown"
+            }
+        }
+        val locationText = when {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) !=
+                PackageManager.PERMISSION_GRANTED -> "Controller: allow precise phone location"
+            !locationManager.allProviders.contains(LocationManager.GPS_PROVIDER) -> "Controller: phone GPS unavailable"
+            !locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) -> "Controller: enable phone GPS"
+            fix == null -> "Controller: waiting for fresh phone GPS"
+            fix.hasAccuracy() -> "Controller: phone GPS ±${"%.0f".format(Locale.US, fix.accuracy)} m"
+            else -> "Controller: phone GPS accuracy unknown"
+        }
+        tvLocationStatus.text = if (selectingHomeOnMap) {
+            "Tap map for home; HOME cancels\n30 m rings: aircraft / phone (approximate)\n$locationText"
+        } else locationText
+        updateHomeSelectionAreas()
+        keepHomeSelectionOnTop()
+        mapView.invalidate()
+    }
+
+    private fun updateHomeSelectionAreas() {
+        fun updateArea(existing: Polygon?, center: GeoPoint?, color: Int): Polygon? {
+            if (center == null) {
+                existing?.let { mapView.overlays.remove(it) }
+                return null
+            }
+            val area = existing ?: Polygon(mapView).apply {
+                fillPaint.color = Color.TRANSPARENT
+                outlinePaint.color = color
+                outlinePaint.strokeWidth = 3f
+                mapView.overlays.add(0, this)
+            }
+            area.points = Polygon.pointsAsCircle(center, 30.0)
+            return area
+        }
+        val fix = if (selectingHomeOnMap) freshControllerLocation() else null
+        val phone = fix?.takeIf {
+            controllerLocationIsSuitableForHome(if (it.hasAccuracy()) it.accuracy else null)
+        }?.let { GeoPoint(it.latitude, it.longitude) }
+        aircraftHomeArea = updateArea(aircraftHomeArea, if (selectingHomeOnMap) lastPosition else null, Color.YELLOW)
+        phoneHomeArea = updateArea(phoneHomeArea, phone, Color.MAGENTA)
+    }
+
+    private fun keepHomeSelectionOnTop() {
+        if (selectingHomeOnMap) {
+            mapView.overlays.remove(homeSelectionOverlay)
+            mapView.overlays.add(homeSelectionOverlay)
+        }
+    }
+
+    private fun endHomeMapSelection() {
+        selectingHomeOnMap = false
+        mapView.overlays.remove(homeSelectionOverlay)
+        updateControllerMarker()
+    }
+
+    private fun showHomePointOptions() {
+        if (selectingHomeOnMap) {
+            endHomeMapSelection()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Set aircraft home point")
+            .setItems(arrayOf("Choose location on map", "Use phone/controller GPS")) { _, choice ->
+                if (choice == 0) {
+                    selectingHomeOnMap = true
+                    updateControllerMarker()
+                    showToast("Tap the map to select a home point, or tap HOME to cancel")
+                } else {
+                    val fix = freshControllerLocation()
+                    if (fix == null || !controllerLocationIsSuitableForHome(
+                            if (fix.hasAccuracy()) fix.accuracy else null
+                        )) {
+                        showToast("A fresh phone GPS fix with accuracy of 25 m or better is required")
+                    } else {
+                        confirmHomePoint(GeoPoint(fix.latitude, fix.longitude), "phone/controller GPS", fix)
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun confirmHomePoint(point: GeoPoint, source: String, phoneFix: Location? = null) {
+        if (!isValidLatLng(point.latitude, point.longitude)) {
+            showToast("Invalid home point coordinates")
+            return
+        }
+        if (getFlightController() == null) {
+            showToast("Connect the aircraft to set its home point")
+            return
+        }
+        if (homeUpdatePending) {
+            showToast("A home point update is already pending")
+            return
+        }
+        val coordinates = String.format(Locale.US, "%.6f, %.6f", point.latitude, point.longitude)
+        AlertDialog.Builder(this)
+            .setTitle("Change aircraft home point?")
+            .setMessage(
+                "Set home to $source ($coordinates)? Return-to-home may fly and land there, " +
+                    "including during a mission or failsafe. Verify the landing area and route are safe. " +
+                    "DJI generally requires the point to be within 30 m of the aircraft, takeoff, " +
+                    "phone, or a GPS-equipped controller and may reject it. " +
+                    "A home point set before takeoff can be reset at takeoff."
+            )
+            .setPositiveButton("SET HOME") { _, _ ->
+                if (phoneFix != null) {
+                    val currentFix = freshControllerLocation()
+                    if (currentFix == null ||
+                        !controllerLocationIsSuitableForHome(
+                            if (currentFix.hasAccuracy()) currentFix.accuracy else null
+                        ) ||
+                        !controllerLocationIsFresh(
+                            phoneFix.latitude, phoneFix.longitude,
+                            phoneFix.elapsedRealtimeNanos / 1_000_000L, SystemClock.elapsedRealtime()
+                        ) ||
+                        !controllerLocationIsSuitableForHome(
+                            if (phoneFix.hasAccuracy()) phoneFix.accuracy else null
+                        )) {
+                        showToast("Phone GPS fix is no longer suitable; try again")
+                        return@setPositiveButton
+                    }
+                }
+                val controller = getFlightController()
+                if (controller == null) {
+                    showToast("Aircraft disconnected; home point not changed")
+                    return@setPositiveButton
+                }
+                if (homeUpdatePending) {
+                    showToast("A home point update is already pending")
+                    return@setPositiveButton
+                }
+                homeUpdatePending = true
+                val requestSequence = ++homeUpdateSequence
+                controller.setHomeLocation(LocationCoordinate2D(point.latitude, point.longitude)) { error ->
+                    runOnUiThread {
+                        if (requestSequence != homeUpdateSequence) return@runOnUiThread
+                        homeUpdatePending = false
+                        if (!isDestroyed) {
+                            if (error == null) {
+                                showToast("Home update accepted; check the aircraft-reported home marker")
+                            } else {
+                                showToast("Home point update failed: ${error.description}")
+                            }
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun updateHomeOverlays() {
         val home = homePoint
         if (home == null) {
@@ -331,8 +602,19 @@ class MainActivity : AppCompatActivity() {
             homeLine?.let { mapView.overlays.remove(it) }
             safeArea = null
             homeLine = null
+            homeMarker?.let { mapView.overlays.remove(it) }
+            homeMarker = null
             lastHomePoint = null
         } else {
+            if (homeMarker == null) {
+                homeMarker = Marker(mapView).apply {
+                    title = "Aircraft-reported home point"
+                    icon = ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_home_point)
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                }
+                mapView.overlays.add(homeMarker)
+            }
+            homeMarker?.position = home
             if (safeArea == null) {
                 safeArea = Polygon(mapView).apply {
                     fillPaint.color = Color.argb(24, 41, 182, 246)
@@ -359,6 +641,8 @@ class MainActivity : AppCompatActivity() {
                 homeLine = null
             }
         }
+        updateHomeSelectionAreas()
+        keepHomeSelectionOnTop()
         mapView.invalidate()
     }
 
@@ -451,18 +735,29 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnSettings).setOnClickListener {
             showSettingsDialog()
         }
+        findViewById<Button>(R.id.btnHomePoint).setOnClickListener {
+            showHomePointOptions()
+        }
 
         findViewById<Button>(R.id.btnMenu).setOnClickListener { anchor ->
             PopupMenu(this, anchor).apply {
                 menu.add("Center aircraft")
                 menu.add("Clear waypoints")
+                menu.add("Set home point")
+                menu.add("Save mission")
+                menu.add("Load mission")
+                menu.add("Manage missions")
                 menu.add(if (isMapExpanded) "Show controls" else "Map only")
                 menu.add("Toggle simulator")
                 menu.add("Return to home")
                 setOnMenuItemClickListener { item ->
                     when (item.title) {
                         "Center aircraft" -> findViewById<Button>(R.id.btnLocate).performClick()
-                        "Clear waypoints" -> clearWaypoints()
+                        "Clear waypoints" -> confirmClearWaypoints()
+                        "Set home point" -> showHomePointOptions()
+                        "Save mission" -> showSaveMissionDialog()
+                        "Load mission" -> showLoadMissionDialog()
+                        "Manage missions" -> showManageMissionsDialog()
                         "Map only", "Show controls" -> btnToggleMap.performClick()
                         "Toggle simulator" -> toggleSimulator()
                         "Return to home" -> findViewById<Button>(R.id.btnRth).performClick()
@@ -537,7 +832,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btnClear).setOnClickListener {
-            clearWaypoints()
+            confirmClearWaypoints()
         }
 
         btnSimulator.setOnClickListener {
@@ -784,6 +1079,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun addWaypoint(point: GeoPoint) {
         waypoints.add(PlannedWaypoint(point))
+        missionDirty = true
         val index = waypoints.size
 
         val marker = Marker(mapView).apply {
@@ -791,6 +1087,27 @@ class MainActivity : AppCompatActivity() {
             title = "WP $index"
             icon = ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_waypoint_star)
             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            isDraggable = true
+            setOnMarkerDragListener(object : Marker.OnMarkerDragListener {
+                override fun onMarkerDragStart(marker: Marker) = Unit
+                override fun onMarkerDrag(marker: Marker) {
+                    waypoints.getOrNull(index - 1)?.point?.let {
+                        waypoints[index - 1] = waypoints[index - 1].copy(
+                            point = GeoPoint(marker.position.latitude, marker.position.longitude)
+                        )
+                    }
+                    redrawPathLine()
+                }
+                override fun onMarkerDragEnd(marker: Marker) {
+                    waypoints.getOrNull(index - 1)?.point?.let {
+                        waypoints[index - 1] = waypoints[index - 1].copy(
+                            point = GeoPoint(marker.position.latitude, marker.position.longitude)
+                        )
+                    }
+                    missionDirty = true
+                    redrawPathLine()
+                }
+            })
             setOnMarkerClickListener { _, _ ->
                 showWaypointDialog(index - 1)
                 true
@@ -809,8 +1126,390 @@ class MainActivity : AppCompatActivity() {
         waypointMarkers.clear()
         pathLine?.let { mapView.overlays.remove(it) }
         pathLine = null
+        activeMissionName = null
+        missionDirty = false
         tvMissionState.text = "Mission: Cleared. Tap map to add waypoints."
         mapView.invalidate()
+    }
+
+    private fun confirmClearWaypoints() {
+        if (waypoints.isEmpty()) return
+        if (!missionDirty) {
+            clearWaypoints()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Clear waypoint mission?")
+            .setMessage("The current unsaved mission will be discarded.")
+            .setPositiveButton("CLEAR") { _, _ -> clearWaypoints() }
+            .setNegativeButton("CANCEL", null)
+            .show()
+    }
+
+    private fun removeWaypoint(index: Int) {
+        if (index !in waypoints.indices) return
+        waypoints.removeAt(index)
+        missionDirty = true
+        waypointMarkers.forEach { mapView.overlays.remove(it) }
+        waypointMarkers.clear()
+        rebuildWaypointMarkers()
+        redrawPathLine()
+        tvMissionState.text = "Mission: ${waypoints.size} waypoint(s) placed"
+        mapView.invalidate()
+    }
+
+    private fun rebuildWaypointMarkers() {
+        waypoints.forEachIndexed { index, waypoint ->
+            val marker = Marker(mapView).apply {
+                position = waypoint.point
+                title = "WP ${index + 1}"
+                icon = ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_waypoint_star)
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                isDraggable = true
+                setOnMarkerDragListener(object : Marker.OnMarkerDragListener {
+                    override fun onMarkerDragStart(marker: Marker) = Unit
+                    override fun onMarkerDrag(marker: Marker) {
+                        waypoints[index] = waypoints[index].copy(
+                            point = GeoPoint(marker.position.latitude, marker.position.longitude)
+                        )
+                        redrawPathLine()
+                    }
+                    override fun onMarkerDragEnd(marker: Marker) {
+                        waypoints[index] = waypoints[index].copy(
+                            point = GeoPoint(marker.position.latitude, marker.position.longitude)
+                        )
+                        missionDirty = true
+                        redrawPathLine()
+                    }
+                })
+                setOnMarkerClickListener { _, _ ->
+                    showWaypointDialog(index)
+                    true
+                }
+            }
+            waypointMarkers.add(marker)
+            mapView.overlays.add(marker)
+        }
+    }
+
+    private fun missionStore(): JSONObject {
+        val raw = getSharedPreferences("saved_missions", MODE_PRIVATE)
+            .getString("missions", "{}")
+            .orEmpty()
+        return try {
+            JSONObject(if (raw.isBlank()) "{}" else raw)
+        } catch (_: Exception) {
+            JSONObject()
+        }
+    }
+
+    private fun saveMissionStore(store: JSONObject) {
+        getSharedPreferences("saved_missions", MODE_PRIVATE).edit()
+            .putString("missions", store.toString())
+            .apply()
+    }
+
+    private fun missionNames(): List<String> =
+        missionStore().let { store ->
+            store.keys().asSequence().toList().sortedBy { it.lowercase(Locale.US) }
+        }
+
+    private fun showSaveMissionDialog() {
+        if (waypoints.size < 2) {
+            showToast("Add at least 2 waypoints before saving")
+            return
+        }
+        val nameField = EditText(this).apply {
+            setText(activeMissionName.orEmpty())
+            hint = "Mission name"
+            setSingleLine()
+        }
+        AlertDialog.Builder(this)
+            .setTitle(if (activeMissionName == null) "Save mission" else "Save changes")
+            .setView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                val padding = (16 * resources.displayMetrics.density).toInt()
+                setPadding(padding, padding / 2, padding, 0)
+                addView(nameField)
+            })
+            .setPositiveButton("SAVE", null)
+            .setNegativeButton("CANCEL", null)
+            .create()
+            .apply {
+                setOnShowListener {
+                    getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val name = nameField.text.toString().trim()
+                        if (name.isEmpty()) {
+                            nameField.error = "Enter a mission name"
+                        } else {
+                            val store = missionStore()
+                            if (store.has(name) && name != activeMissionName) {
+                                AlertDialog.Builder(this@MainActivity)
+                                    .setTitle("Replace saved mission?")
+                                    .setMessage("\"$name\" already exists. Replace it with the current mission?")
+                                    .setPositiveButton("REPLACE") { replaceDialog, _ ->
+                                        store.put(name, serializeMission())
+                                        saveMissionStore(store)
+                                        activeMissionName = name
+                                        missionDirty = false
+                                        tvMissionState.text = "Mission: Saved \"$name\" (${waypoints.size} waypoints)"
+                                        replaceDialog.dismiss()
+                                        showToast("Saved mission \"$name\"")
+                                    }
+                                    .setNegativeButton("CANCEL", null)
+                                    .show()
+                                return@setOnClickListener
+                            }
+                            store.put(name, serializeMission())
+                            saveMissionStore(store)
+                            activeMissionName = name
+                            missionDirty = false
+                            tvMissionState.text = "Mission: Saved \"$name\" (${waypoints.size} waypoints)"
+                            dismiss()
+                            showToast("Saved mission \"$name\"")
+                        }
+                    }
+                }
+                show()
+            }
+    }
+
+    private fun serializeMission(): JSONObject {
+        val mission = JSONObject()
+        mission.put("name", activeMissionName.orEmpty())
+        mission.put("defaultAltitude", etAltitude.text.toString())
+        mission.put("defaultSpeed", etSpeed.text.toString())
+        mission.put("finishAction", spFinishAction.selectedItemPosition)
+        val wpArray = JSONArray()
+        waypoints.forEach { waypoint ->
+            val wp = JSONObject()
+            wp.put("lat", waypoint.point.latitude)
+            wp.put("lng", waypoint.point.longitude)
+            wp.put("altitude", waypoint.altitude)
+            wp.put("speed", waypoint.speed)
+            wp.put("frontLight", waypoint.frontLight?.name)
+            val actions = JSONArray()
+            waypoint.actions.forEach { action ->
+                actions.put(JSONObject().apply {
+                    put("type", action.type.name)
+                    put("parameter", action.parameter)
+                    put("label", action.label)
+                })
+            }
+            wp.put("actions", actions)
+            wpArray.put(wp)
+        }
+        mission.put("waypoints", wpArray)
+        return mission
+    }
+
+    private fun showLoadMissionDialog() {
+        val names = missionNames()
+        if (names.isEmpty()) {
+            showToast("No saved missions")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Load mission")
+            .setItems(names.toTypedArray()) { _, selected ->
+                loadMission(names[selected])
+            }
+            .setNegativeButton("CANCEL", null)
+            .show()
+    }
+
+    private fun loadMission(name: String) {
+        val mission = missionStore().optJSONObject(name) ?: return
+        val wpArray = mission.optJSONArray("waypoints") ?: JSONArray()
+        if (wpArray.length() == 0) {
+            showToast("Saved mission has no waypoints")
+            return
+        }
+        if (missionDirty && waypoints.isNotEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Load saved mission?")
+                .setMessage("The current unsaved mission will be replaced.")
+                .setPositiveButton("LOAD") { _, _ -> loadMissionConfirmed(name, mission, wpArray) }
+                .setNegativeButton("CANCEL", null)
+                .show()
+            return
+        }
+        loadMissionConfirmed(name, mission, wpArray)
+    }
+
+    private fun loadMissionConfirmed(name: String, mission: JSONObject, wpArray: JSONArray) {
+        clearWaypoints()
+        etAltitude.setText(mission.optString("defaultAltitude", etAltitude.text.toString()))
+        etSpeed.setText(mission.optString("defaultSpeed", etSpeed.text.toString()))
+        spFinishAction.setSelection(
+            mission.optInt("finishAction", 0).coerceIn(0, spFinishAction.count - 1)
+        )
+
+        for (index in 0 until wpArray.length()) {
+            val wp = wpArray.optJSONObject(index) ?: continue
+            val point = GeoPoint(wp.optDouble("lat"), wp.optDouble("lng"))
+            val planned = PlannedWaypoint(
+                point = point,
+                altitude = wp.opt("altitude")?.takeIf { it != JSONObject.NULL }?.toString()?.toFloatOrNull(),
+                speed = wp.opt("speed")?.takeIf { it != JSONObject.NULL }?.toString()?.toFloatOrNull(),
+                frontLight = wp.optString("frontLight", "").takeIf { it.isNotEmpty() }
+                    ?.let { runCatching { LightState.valueOf(it) }.getOrNull() },
+                actions = emptyList()
+            )
+            val actions = wp.optJSONArray("actions") ?: JSONArray()
+            val loadedActions = mutableListOf<PlannedAction>()
+            for (actionIndex in 0 until actions.length()) {
+                val action = actions.optJSONObject(actionIndex) ?: continue
+                val type = runCatching {
+                    WaypointActionType.valueOf(action.optString("type"))
+                }.getOrNull() ?: continue
+                loadedActions.add(
+                    PlannedAction(
+                        type,
+                        action.optInt("parameter"),
+                        action.optString("label", type.name)
+                    )
+                )
+            }
+            planned.actions = loadedActions
+            addLoadedWaypoint(planned)
+        }
+        activeMissionName = name
+        missionDirty = false
+        tvMissionState.text = "Mission: Loaded \"$name\" (${waypoints.size} waypoints)"
+        showToast("Loaded mission \"$name\"")
+        val firstPoint = waypoints.first().point
+        mapView.controller.setCenter(GeoPoint(firstPoint.latitude, firstPoint.longitude))
+        mapView.controller.setZoom(17.0)
+        mapView.invalidate()
+    }
+
+    private fun addLoadedWaypoint(planned: PlannedWaypoint) {
+        waypoints.add(planned)
+        val index = waypoints.size
+        val marker = Marker(mapView).apply {
+            position = planned.point
+            title = "WP $index"
+            icon = ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_waypoint_star)
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            isDraggable = true
+            setOnMarkerDragListener(object : Marker.OnMarkerDragListener {
+                override fun onMarkerDragStart(marker: Marker) = Unit
+                override fun onMarkerDrag(marker: Marker) {
+                    waypoints.getOrNull(index - 1)?.let {
+                        waypoints[index - 1] = it.copy(
+                            point = GeoPoint(marker.position.latitude, marker.position.longitude)
+                        )
+                    }
+                    redrawPathLine()
+                }
+                override fun onMarkerDragEnd(marker: Marker) {
+                    waypoints.getOrNull(index - 1)?.let {
+                        waypoints[index - 1] = it.copy(
+                            point = GeoPoint(marker.position.latitude, marker.position.longitude)
+                        )
+                    }
+                    missionDirty = true
+                    redrawPathLine()
+                }
+            })
+            setOnMarkerClickListener { _, _ ->
+                showWaypointDialog(index - 1)
+                true
+            }
+        }
+        waypointMarkers.add(marker)
+        mapView.overlays.add(marker)
+        redrawPathLine()
+    }
+
+    private fun showManageMissionsDialog() {
+        val names = missionNames()
+        if (names.isEmpty()) {
+            showToast("No saved missions")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Manage missions")
+            .setItems(names.toTypedArray()) { _, selected ->
+                val name = names[selected]
+                AlertDialog.Builder(this)
+                    .setTitle(name)
+                    .setItems(arrayOf("Edit waypoints", "Rename", "Delete")) { _, action ->
+                        when (action) {
+                            0 -> loadMission(name)
+                            1 -> showRenameMissionDialog(name)
+                            2 -> confirmDeleteMission(name)
+                        }
+                    }
+                    .setNegativeButton("CANCEL", null)
+                    .show()
+            }
+            .setNegativeButton("CANCEL", null)
+            .show()
+    }
+
+    private fun showRenameMissionDialog(oldName: String) {
+        val nameField = EditText(this).apply {
+            setText(oldName)
+            setSelection(oldName.length)
+            hint = "Mission name"
+            setSingleLine()
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Rename mission")
+            .setView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                val padding = (16 * resources.displayMetrics.density).toInt()
+                setPadding(padding, padding / 2, padding, 0)
+                addView(nameField)
+            })
+            .setPositiveButton("RENAME", null)
+            .setNegativeButton("CANCEL", null)
+            .create()
+        dialog.apply {
+                setOnShowListener {
+                    getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val newName = nameField.text.toString().trim()
+                        if (newName.isEmpty()) {
+                            nameField.error = "Enter a mission name"
+                        } else {
+                            val store = missionStore()
+                            val mission = store.optJSONObject(oldName)
+                            if (mission != null) {
+                                if (newName != oldName) {
+                                    if (store.has(newName)) {
+                                        nameField.error = "That mission name is already in use"
+                                        return@setOnClickListener
+                                    }
+                                    store.put(newName, mission)
+                                    store.remove(oldName)
+                                    saveMissionStore(store)
+                                    if (activeMissionName == oldName) activeMissionName = newName
+                                    showToast("Renamed \"$oldName\" to \"$newName\"")
+                                }
+                                dismiss()
+                            }
+                        }
+                    }
+                }
+                show()
+            }
+    }
+
+    private fun confirmDeleteMission(name: String) {
+        AlertDialog.Builder(this)
+            .setTitle("Delete mission")
+            .setMessage("Delete \"$name\"? This cannot be undone.")
+            .setPositiveButton("DELETE") { _, _ ->
+                val store = missionStore()
+                store.remove(name)
+                saveMissionStore(store)
+                if (activeMissionName == name) activeMissionName = null
+                showToast("Deleted mission \"$name\"")
+            }
+            .setNegativeButton("CANCEL", null)
+            .show()
     }
 
     private fun redrawPathLine() {
@@ -925,7 +1624,9 @@ class MainActivity : AppCompatActivity() {
             .setView(ScrollView(this).apply { addView(content) })
             .setPositiveButton("Save", null)
             .setNegativeButton("Cancel", null)
-            .show()
+            .setNeutralButton("Delete", null)
+            .create()
+        dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val newAltitude = altitude.text.toString().toFloatOrNull()
             val newSpeed = speed.text.toString().toFloatOrNull()
@@ -942,7 +1643,23 @@ class MainActivity : AppCompatActivity() {
                     2 -> LightState.ON
                     else -> null
                 }
+                missionDirty = true
                 dialog.dismiss()
+            }
+        }
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            if (waypoints.size <= 2) {
+                showToast("A mission needs at least 2 waypoints")
+            } else {
+                AlertDialog.Builder(this)
+                    .setTitle("Delete waypoint ${waypointIndex + 1}?")
+                    .setMessage("Remove this waypoint from the mission?")
+                    .setPositiveButton("DELETE") { _, _ ->
+                        removeWaypoint(waypointIndex)
+                        dialog.dismiss()
+                    }
+                    .setNegativeButton("CANCEL", null)
+                    .show()
             }
         }
     }
@@ -1199,12 +1916,12 @@ class MainActivity : AppCompatActivity() {
                             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                         }
                         mapView.overlays.add(droneMarker)
-                        mapView.controller.animateTo(pos)
+                        if (!selectingHomeOnMap) mapView.controller.animateTo(pos)
                     } else {
                         droneMarker?.position = pos
                     }
                     val now = SystemClock.elapsedRealtime()
-                    if (displaySettings.autoZoom && home != null &&
+                    if (!selectingHomeOnMap && displaySettings.autoZoom && home != null &&
                         home.distanceToAsDouble(pos) > 1.0 &&
                         kotlin.math.abs(home.longitude - pos.longitude) <= 180.0 &&
                         (lastAutoZoomAt == 0L || now - lastAutoZoomAt >= 15000L)) {
@@ -1279,11 +1996,22 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         activityVisible = true
         mapView.onResume()
+        startControllerLocationUpdates()
+        locationHandler.removeCallbacks(locationRefresh)
+        locationHandler.post(locationRefresh)
     }
 
     override fun onPause() {
         activityVisible = false
         speech?.stop()
+        locationHandler.removeCallbacks(locationRefresh)
+        try {
+            locationManager.removeUpdates(controllerLocationListener)
+        } catch (error: SecurityException) {
+            Log.w("MainActivity", "Could not stop phone GPS updates", error)
+        }
+        controllerLocation = null
+        updateControllerMarker()
         super.onPause()
         mapView.onPause()
     }

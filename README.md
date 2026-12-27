@@ -66,9 +66,15 @@ If the app reports a DJI SDK class-loading error, the installer returning withou
 
 On the map, blue six-point stars mark waypoints and an orange pitchfork marks the drone.
 
+The purple controller marker uses the **phone's GPS**, not GPS from the remote itself; keep the phone with the controller. Grant precise location permission and enable phone GPS. The marker disappears when its fix is more than 30 seconds old. The green house marks the home point reported by the aircraft.
+
+To change the aircraft's home point before or during a mission, connect the aircraft and tap **HOME** on the map toolbar. Choose **Choose location on map** and tap the desired location, or choose **Use phone/controller GPS** (a fresh fix accurate to 25 m or better is required). During map selection, the yellow and magenta rings show approximate 30 m areas around the aircraft and a sufficiently accurate phone fix. They are only aids, do not show every possible location, and do not establish that a landing site is safe or that DJI will accept it. Review the coordinates and confirm; tap **HOME** again to cancel map selection. DJI may reject a point outside its supported limits, typically within 30 m of the aircraft, takeoff location, phone, or GPS-equipped controller. A home point set before takeoff can be reset at takeoff. An accepted request is not a substitute for checking the aircraft-reported green home marker. Home can change where the aircraft returns and lands during a mission or failsafe: verify the route, landing area and RTH settings, and test in the simulator first.
+
 Tap a waypoint to view its coordinates and set its altitude (5–120 m), speed to the next waypoint (1–15 m/s), and arrival actions. Add up to 15 onboard actions in order: stay for 1–6 seconds, take a photo, or start/stop recording. Remove and re-add actions to change their order. The bottom altitude and speed controls remain the defaults for waypoints that have not been edited; saving a waypoint gives it its own values.
 
 The optional front-light setting is sent by the phone when arrival is reported, independently of the onboard actions. It requires an active connection and its timing relative to those actions is not guaranteed. Edits made after uploading apply to the next mission upload, not the mission already loaded on the aircraft. Test actions in the simulator before flying.
+
+Use the **...** menu to save the current waypoint mission with a name, load a saved mission, or manage saved missions. Loading a mission restores its waypoint locations and settings so they can be edited on the map. Renaming and deleting saved missions are available from **Manage missions**.
 
 ---
 
