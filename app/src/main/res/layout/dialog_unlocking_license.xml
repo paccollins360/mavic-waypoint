@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="#FF09101B">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="72dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:background="#FF111A27">
+
+        <TextView
+            android:id="@+id/btnLicenseBack"
+            android:layout_width="52dp"
+            android:layout_height="52dp"
+            android:gravity="center"
+            android:text="&#8249;"
+            android:textColor="#FFFFFF"
+            android:textSize="38sp"
+            android:contentDescription="Back" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="Unlocking License List"
+            android:textColor="#FFFFFF"
+            android:textSize="20sp" />
+
+        <TextView
+            android:id="@+id/btnLicenseClose"
+            android:layout_width="52dp"
+            android:layout_height="52dp"
+            android:gravity="center"
+            android:text="&#215;"
+            android:textColor="#FFFFFF"
+            android:textSize="30sp"
+            android:contentDescription="Close" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:paddingTop="20dp"
+        android:paddingBottom="16dp">
+
+        <TextView
+            android:id="@+id/tvAppTab"
+            android:layout_width="150dp"
+            android:layout_height="58dp"
+            android:gravity="center"
+            android:layout_marginEnd="14dp"
+            android:text="App"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:background="@drawable/license_tab_selected" />
+
+        <TextView
+            android:id="@+id/tvAircraftTab"
+            android:layout_width="150dp"
+            android:layout_height="58dp"
+            android:gravity="center"
+            android:text="Aircraft"
+            android:textColor="#2D78C4"
+            android:textSize="18sp"
+            android:background="@drawable/license_tab_unselected" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginStart="18dp"
+        android:layout_marginEnd="18dp"
+        android:layout_marginTop="4dp"
+        android:paddingStart="18dp"
+        android:paddingEnd="14dp"
+        android:paddingTop="22dp"
+        android:paddingBottom="22dp"
+        android:background="#FF111827">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvLicenseName"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="App unlock licenses"
+                android:textColor="#FFFFFF"
+                android:textSize="20sp" />
+
+            <TextView
+                android:id="@+id/tvUnlockingType"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="Source  DJI license service"
+                android:textColor="#7F8795"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/tvValidDate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="Status  Not loaded"
+                android:textColor="#7F8795"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/tvLicenseList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text=""
+                android:textColor="#AAB4C2"
+                android:textSize="13sp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvLicenseStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="Not loaded"
+            android:textColor="#20E36B"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="86dp"
+        android:orientation="horizontal"
+        android:gravity="bottom|center_horizontal"
+        android:paddingBottom="16dp">
+
+        <Button
+            android:id="@+id/btnLicenseRefresh"
+            style="@style/FlightOverlayButton"
+            android:layout_width="180dp"
+            android:layout_height="52dp"
+            android:text="Refresh"
+            android:textAllCaps="false"
+            android:textColor="#2D78C4"
+            android:textSize="16sp"
+            android:backgroundTint="#171D27" />
+
+        <View
+            android:layout_width="180dp"
+            android:layout_height="52dp"
+            android:layout_marginStart="16dp"
+            android:background="#111827" />
+    </LinearLayout>
+</LinearLayout>

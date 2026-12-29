@@ -16,6 +16,7 @@ import android.text.Spanned
 import android.text.method.LinkMovementMethod
 import android.text.style.ClickableSpan
 import android.util.Log
+import android.view.LayoutInflater
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
@@ -63,6 +64,7 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
 import java.util.Locale
+import java.lang.reflect.Proxy
 
 class MainActivity : AppCompatActivity() {
 
@@ -471,6 +473,7 @@ class MainActivity : AppCompatActivity() {
                 menu.add(if (isMapExpanded) "Show controls" else "Map only")
                 menu.add("Toggle simulator")
                 menu.add("Sensors State")
+                menu.add("Unlocking License List")
                 menu.add("Return to home")
                 setOnMenuItemClickListener { item ->
                     when (item.title) {
@@ -479,6 +482,7 @@ class MainActivity : AppCompatActivity() {
                         "Map only", "Show controls" -> btnToggleMap.performClick()
                         "Toggle simulator" -> toggleSimulator()
                         "Sensors State" -> showSensorsDialog()
+                        "Unlocking License List" -> showUnlockingLicenseDialog()
                         "Return to home" -> findViewById<Button>(R.id.btnRth).performClick()
                     }
                     true
@@ -1290,6 +1294,325 @@ class MainActivity : AppCompatActivity() {
                 updateHomeOverlays()
             }
         }
+    }
+
+    private fun showUnlockingLicenseDialog() {
+        val view = LayoutInflater.from(this).inflate(R.layout.dialog_unlocking_license, null)
+        val dialog = AlertDialog.Builder(this, R.style.Theme_MavicWaypoint)
+            .setView(view)
+            .create()
+
+        val appTab = view.findViewById<TextView>(R.id.tvAppTab)
+        val aircraftTab = view.findViewById<TextView>(R.id.tvAircraftTab)
+        val title = view.findViewById<TextView>(R.id.tvLicenseName)
+        val type = view.findViewById<TextView>(R.id.tvUnlockingType)
+        val validDate = view.findViewById<TextView>(R.id.tvValidDate)
+        val status = view.findViewById<TextView>(R.id.tvLicenseStatus)
+        val licenseList = view.findViewById<TextView>(R.id.tvLicenseList)
+        val refreshGuard = UnlockingLicenseRefreshGuard()
+
+        fun selectTab(isApp: Boolean) {
+            refreshGuard.invalidate()
+            appTab.isSelected = isApp
+            aircraftTab.isSelected = !isApp
+            appTab.setBackgroundResource(if (isApp) R.drawable.license_tab_selected else R.drawable.license_tab_unselected)
+            aircraftTab.setBackgroundResource(if (isApp) R.drawable.license_tab_unselected else R.drawable.license_tab_selected)
+            appTab.setTextColor(if (isApp) Color.WHITE else Color.parseColor("#2D78C4"))
+            aircraftTab.setTextColor(if (isApp) Color.parseColor("#2D78C4") else Color.WHITE)
+
+            val state = UnlockingLicenseViewStateFactory.notLoaded(if (isApp) "App" else "Aircraft")
+            title.text = state.title
+            type.text = "Source  ${state.source}"
+            validDate.text = "Status  ${state.status}"
+            status.text = state.badge
+            licenseList.visibility = View.GONE
+            licenseList.text = ""
+        }
+
+        view.findViewById<View>(R.id.btnLicenseBack).setOnClickListener { dialog.dismiss() }
+        view.findViewById<View>(R.id.btnLicenseClose).setOnClickListener { dialog.dismiss() }
+        appTab.setOnClickListener { selectTab(true) }
+        aircraftTab.setOnClickListener { selectTab(false) }
+        view.findViewById<View>(R.id.btnLicenseRefresh).setOnClickListener {
+            val selected = if (appTab.isSelected) "App" else "Aircraft"
+            val version = refreshGuard.begin()
+            status.text = "Loading..."
+            refreshUnlockingLicenseList(
+                selected,
+                title,
+                type,
+                validDate,
+                status,
+                licenseList
+            ) { refreshGuard.isCurrent(version) }
+        }
+
+        selectTab(true)
+        dialog.show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.94f).toInt(),
+            (resources.displayMetrics.heightPixels * 0.82f).toInt()
+        )
+    }
+
+    private fun refreshUnlockingLicenseList(
+        selected: String,
+        title: TextView,
+        type: TextView,
+        validDate: TextView,
+        status: TextView,
+        licenseList: TextView,
+        isCurrent: () -> Boolean
+    ) {
+        val aircraft = DJISDKManager.getInstance().product as? Aircraft
+        if (aircraft == null) {
+            runOnUiThread {
+                if (!isCurrent()) return@runOnUiThread
+                val state = UnlockingLicenseViewStateFactory.disconnected(selected)
+                title.text = state.title
+                type.text = "Source  ${state.source}"
+                validDate.text = "Status  ${state.status}"
+                status.text = state.badge
+                licenseList.visibility = View.GONE
+                licenseList.text = ""
+            }
+            return
+        }
+
+        val sdkManager = DJISDKManager.getInstance()
+        val flyZoneManager = findFlyZoneManager(sdkManager)
+        if (flyZoneManager == null) {
+            runOnUiThread {
+                if (!isCurrent()) return@runOnUiThread
+                val state = UnlockingLicenseViewStateFactory.unavailable(selected)
+                title.text = state.title
+                type.text = "Source  ${state.source}"
+                validDate.text = "Status  ${state.status}"
+                status.text = state.badge
+                licenseList.visibility = View.GONE
+                licenseList.text = ""
+            }
+            return
+        }
+
+        fun showError(error: Any?) {
+            val message = if (error is DJIError) error.description.orEmpty().ifBlank { "Refresh failed" } else null
+            runOnUiThread {
+                if (!isCurrent()) return@runOnUiThread
+                val state = UnlockingLicenseViewStateFactory.error(message ?: "Refresh failed", selected)
+                title.text = state.title
+                type.text = "Source  ${state.source}"
+                validDate.text = "Status  ${state.status}"
+                status.text = state.badge
+                licenseList.visibility = View.GONE
+                licenseList.text = ""
+            }
+        }
+
+        fun showUnsupported() {
+            runOnUiThread {
+                if (!isCurrent()) return@runOnUiThread
+                val state = UnlockingLicenseViewStateFactory.unavailable(selected)
+                title.text = state.title
+                type.text = "Source  ${state.source}"
+                validDate.text = "Status  ${state.status}"
+                status.text = state.badge
+                licenseList.visibility = View.GONE
+                licenseList.text = ""
+            }
+        }
+
+        fun showLicenses(items: Collection<*>?) {
+            runOnUiThread {
+                if (!isCurrent()) return@runOnUiThread
+                if (items.isNullOrEmpty()) {
+                    val state = UnlockingLicenseViewStateFactory.empty(selected)
+                    title.text = state.title
+                    type.text = "Source  ${state.source}"
+                    validDate.text = "Status  ${state.status}"
+                    status.text = state.badge
+                    licenseList.visibility = View.GONE
+                    licenseList.text = ""
+                } else {
+                    val descriptions = items.mapNotNull { item ->
+                        val name = reflectString(item, "getUnlockZoneName", "getName", "getZoneName")
+                        val start = reflectString(item, "getUnlockStartTime", "getStartTime")
+                        val end = reflectString(item, "getUnlockEndTime", "getEndTime")
+                        val detail = if (start != null || end != null) {
+                            "  ${(start ?: "--")} ~ ${(end ?: "--")}"
+                        } else {
+                            ""
+                        }
+                        if (name != null || detail.isNotBlank()) "${name ?: "License"}$detail" else null
+                    }
+                    val state = UnlockingLicenseViewStateFactory.loaded(items.size, selected)
+                    title.text = state.title
+                    type.text = "Source  ${state.source}"
+                    validDate.text = "Status  ${state.status}"
+                    status.text = state.badge
+                    licenseList.visibility = View.VISIBLE
+                    licenseList.text = if (descriptions.isEmpty()) {
+                        items.mapIndexed { index, _ -> "License ${index + 1}" }.joinToString("\n")
+                    } else {
+                        descriptions.joinToString("\n")
+                    }
+                }
+            }
+        }
+
+        if (selected == "App") {
+            val reloadMethod = flyZoneManager.javaClass.methods.firstOrNull {
+                it.name == "reloadUnlockedZoneGroupsFromServer" &&
+                    it.parameterTypes.any { parameter -> parameter.name.contains("Callback") }
+            }
+            if (reloadMethod == null) {
+                showUnsupported()
+                return
+            }
+            val callbackType = reloadMethod.parameterTypes.first { it.name.contains("Callback") }
+            val callback = createDjiCallback(callbackType) { args ->
+                val error = args?.firstOrNull { it is DJIError } as? DJIError
+                if (error != null) {
+                    showError(error)
+                } else {
+                    loadAppUnlockedZoneGroups(
+                        flyZoneManager,
+                        ::showLicenses,
+                        ::showError,
+                        ::showUnsupported
+                    )
+                }
+            }
+            try {
+                reloadMethod.invoke(flyZoneManager, callback)
+            } catch (error: Exception) {
+                showError(error)
+            }
+        } else {
+            loadAircraftUnlockedZoneGroups(
+                flyZoneManager,
+                ::showLicenses,
+                ::showError,
+                ::showUnsupported
+            )
+        }
+    }
+
+    private fun findFlyZoneManager(sdkManager: DJISDKManager): Any? {
+        sdkManager.javaClass.methods.firstOrNull { it.name == "getFlyZoneManager" && it.parameterCount == 0 }?.let {
+            return try {
+                it.invoke(sdkManager)
+            } catch (_: Exception) {
+                null
+            }
+        }
+        sdkManager.javaClass.declaredFields.firstOrNull { it.name.contains("flyZone", ignoreCase = true) }?.let { field ->
+            return try {
+                field.isAccessible = true
+                field.get(sdkManager)
+            } catch (_: Exception) {
+                null
+            }
+        }
+        return null
+    }
+
+    private fun loadAppUnlockedZoneGroups(
+        flyZoneManager: Any,
+        onSuccess: (Collection<*>?) -> Unit,
+        onError: (Any?) -> Unit,
+        onUnsupported: () -> Unit
+    ) {
+        val method = flyZoneManager.javaClass.methods.firstOrNull {
+            it.name == "getLoadedUnlockedZoneGroups"
+        } ?: return onUnsupported()
+        loadLicenseMethodResult(method, flyZoneManager, onSuccess, onError, onUnsupported)
+    }
+
+    private fun loadAircraftUnlockedZoneGroups(
+        flyZoneManager: Any,
+        onSuccess: (Collection<*>?) -> Unit,
+        onError: (Any?) -> Unit,
+        onUnsupported: () -> Unit
+    ) {
+        val method = flyZoneManager.javaClass.methods.firstOrNull {
+            it.name == "getUnlockedZoneGroupIds"
+        } ?: return onUnsupported()
+        loadLicenseMethodResult(method, flyZoneManager, onSuccess, onError, onUnsupported)
+    }
+
+    private fun loadLicenseMethodResult(
+        method: java.lang.reflect.Method,
+        flyZoneManager: Any,
+        onSuccess: (Collection<*>?) -> Unit,
+        onError: (Any?) -> Unit,
+        onUnsupported: () -> Unit
+    ) {
+        val callbackParameter = method.parameterTypes.firstOrNull { it.name.contains("Callback") }
+        if (callbackParameter == null) {
+            try {
+                val result = method.invoke(flyZoneManager)
+                val items = licenseCollectionFromResult(result)
+                onSuccess(items)
+            } catch (error: Exception) {
+                onError(error)
+            }
+            return
+        }
+
+        val callback = createDjiCallback(callbackParameter) { args ->
+            val error = args?.firstOrNull { it is DJIError } as? DJIError
+            if (error != null) {
+                onError(error)
+            } else {
+                val items = args?.firstOrNull {
+                    it is Collection<*> || it?.javaClass?.isArray == true
+                }
+                onSuccess(licenseCollectionFromResult(items))
+            }
+        }
+        try {
+            method.invoke(flyZoneManager, callback)
+        } catch (error: Exception) {
+            onError(error)
+        }
+    }
+
+    private fun licenseCollectionFromResult(result: Any?): Collection<*>? {
+        if (result is Collection<*>) return result
+        if (result?.javaClass?.isArray == true) {
+            val length = java.lang.reflect.Array.getLength(result)
+            return (0 until length).map { java.lang.reflect.Array.get(result, it) }
+        }
+        return null
+    }
+
+    private fun createDjiCallback(callbackType: Class<*>, onCallback: (Array<out Any?>?) -> Unit): Any {
+        return Proxy.newProxyInstance(callbackType.classLoader, arrayOf(callbackType)) { _, method, args ->
+            if (method.name != "toString" && method.name != "hashCode" && method.name != "equals") {
+                onCallback(args)
+            }
+            null
+        }
+    }
+
+    private fun reflectString(source: Any?, vararg methods: String): String? {
+        if (source == null) return null
+        for (methodName in methods) {
+            val method = source.javaClass.methods.firstOrNull {
+                it.name == methodName && it.parameterCount == 0
+            } ?: continue
+            val value = try {
+                method.invoke(source)
+            } catch (_: Exception) {
+                null
+            }
+            if (value != null) {
+                val text = value.toString()
+                if (text.isNotBlank()) return text
+            }
+        }
+        return null
     }
 
     private fun showSensorsDialog() {
