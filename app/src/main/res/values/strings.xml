@@ -8,6 +8,7 @@
     <string name="menu">More options</string>
     <string name="center_aircraft">Center aircraft</string>
     <string name="center_home">Center map on home point</string>
+    <string name="center_controller">Center map on controller phone location</string>
     <string name="aircraft_heading_unavailable">Aircraft heading unavailable</string>
     <string name="aircraft_heading">Aircraft heading %1$d degrees</string>
     <string name="clear_waypoints">Clear waypoints</string>

@@ -158,6 +158,16 @@
         android:orientation="horizontal">
 
         <Button
+            android:id="@+id/btnLocateController"
+            style="@style/FlightOverlayButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:contentDescription="@string/center_controller"
+            android:text="RC"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#D9000B10" />
+
+        <Button
             android:id="@+id/btnNorth"
             style="@style/FlightOverlayButton"
             android:layout_width="48dp"
@@ -266,6 +276,16 @@
             android:textColor="#FFFFFF" />
 
         <Button
+            android:id="@+id/btnMissionHome"
+            android:layout_width="118dp"
+            android:layout_height="54dp"
+            android:layout_marginStart="6dp"
+            android:text="HOME: DRONE"
+            android:textSize="10sp"
+            android:backgroundTint="#245C7A"
+            android:textColor="#FFFFFF" />
+
+        <Button
             android:id="@+id/btnStart"
             android:layout_width="118dp"
             android:layout_height="54dp"
@@ -340,6 +360,19 @@
         android:padding="4dp"
         android:textColor="#FFFFFF"
         android:textSize="10sp" />
+
+    <TextView
+        android:id="@+id/tvControllerHomeStatus"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_marginStart="60dp"
+        android:layout_marginTop="54dp"
+        android:background="#DF8E2020"
+        android:padding="6dp"
+        android:textColor="#FFFFFF"
+        android:textSize="12sp"
+        android:visibility="gone" />
 
     <TextView
         android:id="@+id/tvFlightWarning"

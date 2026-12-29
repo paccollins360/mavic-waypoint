@@ -1,13 +1,19 @@
 package com.mavicwaypoint
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.preference.PreferenceManager
 import android.speech.tts.TextToSpeech
@@ -39,8 +45,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.mavicwaypoint.mission.LightState
+import com.mavicwaypoint.mission.MissionHomeMode
 import com.mavicwaypoint.mission.SavedAction
 import com.mavicwaypoint.mission.SavedMission
+import com.mavicwaypoint.mission.SavedMissionHome
 import com.mavicwaypoint.mission.SavedWaypoint
 import dji.common.battery.BatteryState
 import dji.common.error.DJIError
@@ -86,6 +94,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvMapAttribution: TextView
     private lateinit var ivMapboxLogo: ImageView
     private lateinit var tvFlightWarning: TextView
+    private lateinit var tvControllerHomeStatus: TextView
+    private lateinit var btnMissionHome: Button
     private lateinit var displaySettings: FlightDisplaySettings
     private var speech: TextToSpeech? = null
     private var speechReady = false
@@ -105,6 +115,44 @@ class MainActivity : AppCompatActivity() {
     private var uplinkQuality: Int? = null
     private var downlinkQuality: Int? = null
     private var linkGeneration = 0
+    private var flightConnectionGeneration = 0
+    private val locationHandler = Handler(Looper.getMainLooper())
+    private val locationManager by lazy { getSystemService(LOCATION_SERVICE) as LocationManager }
+    private var locationUpdatesRegistered = false
+    private var controllerFix: ControllerLocationFix? = null
+    private var controllerMarker: Marker? = null
+    private var missionHomeMarker: Marker? = null
+    private var missionHome = SavedMissionHome()
+    private var placingMissionHome = false
+    private var trackingControllerHome = false
+    private var controllerHomeMissionEnded = false
+    private var homeUpdateInFlight = false
+    private var homeUpdateGeneration = 0
+    private var lastControllerHome: ControllerLocationFix? = null
+    private var lastHomeAttemptMs = 0L
+    private var missionStartPending = false
+
+    private val controllerLocationListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) = acceptControllerLocation(location)
+        override fun onProviderEnabled(provider: String) {}
+        override fun onProviderDisabled(provider: String) {
+            if (!locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) &&
+                !locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                clearControllerLocation()
+            }
+        }
+        @Deprecated("Deprecated in Android")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+    }
+
+    private val controllerLocationExpiry = Runnable { clearControllerLocation() }
+    private val controllerHomeTick = object : Runnable {
+        override fun run() {
+            if (!activityVisible || !trackingControllerHome) return
+            updateDynamicHome()
+            locationHandler.postDelayed(this, 5_000L)
+        }
+    }
 
     private data class PlannedWaypoint(
         var point: GeoPoint,
@@ -134,6 +182,15 @@ class MainActivity : AppCompatActivity() {
         override fun onStatus(message: String) {
             tvConnectionStatus.text = message
             if (message == "Aircraft disconnected") {
+                flightConnectionGeneration++
+                homeUpdateGeneration++
+                homeUpdateInFlight = false
+                missionStartPending = false
+                if (trackingControllerHome) {
+                    lastControllerHome = null
+                    lastHomeAttemptMs = 0L
+                    showControllerHomeStatus("Controller home NOT updating: aircraft disconnected")
+                }
                 batteryPercent = -1
                 homePoint = null
                 lastPosition = null
@@ -175,6 +232,7 @@ class MainActivity : AppCompatActivity() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
+        if (activityVisible) startControllerLocationUpdates()
         if (requiredPermissions.all {
                 ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
             }) {
@@ -240,6 +298,8 @@ class MainActivity : AppCompatActivity() {
         tvMapAttribution = findViewById(R.id.tvMapAttribution)
         ivMapboxLogo = findViewById(R.id.ivMapboxLogo)
         tvFlightWarning = findViewById(R.id.tvFlightWarning)
+        tvControllerHomeStatus = findViewById(R.id.tvControllerHomeStatus)
+        btnMissionHome = findViewById(R.id.btnMissionHome)
         displaySettings = FlightDisplaySettings.load(this)
 
         setupMap()
@@ -266,7 +326,18 @@ class MainActivity : AppCompatActivity() {
 
         val eventsReceiver = object : MapEventsReceiver {
             override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
-                addWaypoint(p)
+                if (placingMissionHome) {
+                    if (!isValidLatLng(p.latitude, p.longitude)) {
+                        showToast("Choose a valid home point")
+                    } else {
+                        missionHome = SavedMissionHome(MissionHomeMode.FIXED, p.latitude, p.longitude)
+                        placingMissionHome = false
+                        updateMissionHomeDisplay()
+                        showToast("Mission home selected; it will be applied before upload")
+                    }
+                } else {
+                    addWaypoint(p)
+                }
                 return true
             }
 
@@ -337,6 +408,223 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (error: ActivityNotFoundException) {
             showToast("No browser available to open map attribution")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startControllerLocationUpdates() {
+        if (locationUpdatesRegistered) return
+        val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) {
+            if (trackingControllerHome) showControllerHomeStatus("Controller home NOT updating: location permission denied")
+            return
+        }
+        val providers = locationManager.getProviders(false).filter {
+            it == LocationManager.NETWORK_PROVIDER || (fine && it == LocationManager.GPS_PROVIDER)
+        }
+        providers.forEach { provider ->
+            try {
+                locationManager.requestLocationUpdates(provider, 2_000L, 0f, controllerLocationListener, Looper.getMainLooper())
+                locationUpdatesRegistered = true
+                if (locationManager.isProviderEnabled(provider)) {
+                    locationManager.getLastKnownLocation(provider)?.let { acceptControllerLocation(it) }
+                }
+            } catch (error: SecurityException) {
+                Log.w("MainActivity", "Controller location permission unavailable for $provider", error)
+            } catch (error: IllegalArgumentException) {
+                Log.w("MainActivity", "Controller location provider unavailable: $provider", error)
+            }
+        }
+        if (!locationUpdatesRegistered && trackingControllerHome) {
+            showControllerHomeStatus("Controller home NOT updating: location provider unavailable")
+        }
+    }
+
+    private fun acceptControllerLocation(location: Location) {
+        if (!activityVisible || !location.hasAccuracy()) return
+        val fix = ControllerLocationFix(
+            location.latitude, location.longitude, location.accuracy,
+            location.elapsedRealtimeNanos / 1_000_000L
+        )
+        val now = SystemClock.elapsedRealtime()
+        if (!fix.isUsable(now) || fix.elapsedRealtimeMs <= (controllerFix?.elapsedRealtimeMs ?: 0L)) return
+        controllerFix = fix
+        val point = GeoPoint(fix.latitude, fix.longitude)
+        if (controllerMarker == null) {
+            controllerMarker = Marker(mapView).apply {
+                title = "Controller phone location (not necessarily aircraft home)"
+                icon = ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_controller_location)
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            }
+            mapView.overlays.add(controllerMarker)
+        }
+        controllerMarker?.position = point
+        mapView.invalidate()
+        locationHandler.removeCallbacks(controllerLocationExpiry)
+        locationHandler.postDelayed(controllerLocationExpiry, CONTROLLER_LOCATION_MAX_AGE_MS - (now - fix.elapsedRealtimeMs))
+        if (trackingControllerHome) updateDynamicHome()
+    }
+
+    private fun currentControllerFix(): ControllerLocationFix? =
+        controllerFix?.takeIf { it.isUsable(SystemClock.elapsedRealtime()) }
+
+    private fun clearControllerLocation() {
+        controllerFix = null
+        controllerMarker?.let { mapView.overlays.remove(it) }
+        controllerMarker = null
+        if (trackingControllerHome) showControllerHomeStatus("Controller home NOT updating: phone location unavailable")
+        mapView.invalidate()
+    }
+
+    private fun stopControllerLocationUpdates() {
+        locationHandler.removeCallbacks(controllerLocationExpiry)
+        locationHandler.removeCallbacks(controllerHomeTick)
+        if (locationUpdatesRegistered) {
+            try {
+                locationManager.removeUpdates(controllerLocationListener)
+            } catch (error: SecurityException) {
+                Log.w("MainActivity", "Controller location permission revoked", error)
+            }
+            locationUpdatesRegistered = false
+        }
+        clearControllerLocation()
+    }
+
+    private fun showMissionHomeDialog() {
+        val options = mutableListOf("Use aircraft home", "Set fixed home on map", "Follow controller phone")
+        if (trackingControllerHome) options.add("Stop active controller-home updates")
+        AlertDialog.Builder(this)
+            .setTitle("Mission return-to-home point")
+            .setItems(options.toTypedArray()) { _, selected ->
+                when (selected) {
+                    0 -> {
+                        placingMissionHome = false
+                        missionHome = SavedMissionHome()
+                        updateMissionHomeDisplay()
+                    }
+                    1 -> {
+                        placingMissionHome = true
+                        showToast("Tap the map to select the mission home point")
+                    }
+                    2 -> {
+                        placingMissionHome = false
+                        missionHome = SavedMissionHome(MissionHomeMode.CONTROLLER)
+                        updateMissionHomeDisplay()
+                        AlertDialog.Builder(this)
+                            .setTitle("Controller-following home")
+                            .setMessage("Uses this phone's location, not the controller's own GPS. " +
+                                "Updates require the app in the foreground, accurate phone GPS and a connected aircraft. " +
+                                "If updates stop, the aircraft keeps its last accepted home point. " +
+                                "Check DJI's reported home point before relying on return-to-home.")
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+                    3 -> AlertDialog.Builder(this)
+                        .setMessage("Stop updating the aircraft home point? An in-flight update may still finish; " +
+                            "the aircraft retains its last accepted home point.")
+                        .setPositiveButton("Stop updates") { _, _ ->
+                            stopControllerHomeTracking()
+                            showToast("Controller-home updates stopped; aircraft retains its last home point")
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun updateMissionHomeDisplay() {
+        btnMissionHome.text = when (missionHome.mode) {
+            MissionHomeMode.AIRCRAFT -> "HOME: DRONE"
+            MissionHomeMode.FIXED -> "HOME: FIXED"
+            MissionHomeMode.CONTROLLER -> "HOME: RC"
+        }
+        missionHomeMarker?.let { mapView.overlays.remove(it) }
+        missionHomeMarker = null
+        val latitude = missionHome.latitude
+        val longitude = missionHome.longitude
+        if (missionHome.mode == MissionHomeMode.FIXED && latitude != null && longitude != null) {
+            missionHomeMarker = Marker(mapView).apply {
+                position = GeoPoint(latitude, longitude)
+                title = "Selected mission home (not applied until upload)"
+                icon = ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_mission_home)
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            }
+            mapView.overlays.add(missionHomeMarker)
+        }
+        mapView.invalidate()
+    }
+
+    private fun showControllerHomeStatus(message: String) {
+        tvControllerHomeStatus.text = message
+        tvControllerHomeStatus.visibility = View.VISIBLE
+    }
+
+    private fun requestAircraftHome(latitude: Double, longitude: Double, completion: (DJIError?) -> Unit) {
+        val fc = getFlightController() ?: run {
+            showToast("Aircraft disconnected; home point not set")
+            missionStartPending = false
+            showControllerHomeStatus("Home point NOT updated: aircraft disconnected")
+            return
+        }
+        if (homeUpdateInFlight) {
+            showToast("Waiting for the previous home point update")
+            return
+        }
+        homeUpdateInFlight = true
+        val generation = ++homeUpdateGeneration
+        locationHandler.postDelayed({
+            if (homeUpdateInFlight && generation == homeUpdateGeneration) {
+                showControllerHomeStatus("Home update unconfirmed; check aircraft home in DJI")
+            }
+        }, 15_000L)
+        fc.setHomeLocation(LocationCoordinate2D(latitude, longitude),
+            object : CommonCallbacks.CompletionCallback<DJIError> {
+                override fun onResult(error: DJIError?) {
+                    runOnUiThread {
+                        if (isDestroyed || generation != homeUpdateGeneration) return@runOnUiThread
+                        homeUpdateInFlight = false
+                        completion(error)
+                    }
+                }
+            })
+    }
+
+    private fun updateDynamicHome() {
+        if (!trackingControllerHome || !activityVisible || homeUpdateInFlight) return
+        if (getFlightController() == null) {
+            showControllerHomeStatus("Controller home NOT updating: aircraft disconnected")
+            return
+        }
+        val fix = currentControllerFix()
+        if (fix == null || !fix.isUsableForHome(SystemClock.elapsedRealtime())) {
+            showControllerHomeStatus("Controller home NOT updating: phone GPS needs 25 m accuracy")
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val previous = lastControllerHome
+        val distance = previous?.let {
+            GeoPoint(it.latitude, it.longitude).distanceToAsDouble(GeoPoint(fix.latitude, fix.longitude))
+        }
+        if (!shouldUpdateControllerHome(now, lastHomeAttemptMs, distance)) {
+            if (distance != null && distance < CONTROLLER_HOME_MIN_DISTANCE_METERS) {
+                showControllerHomeStatus("Controller home following phone GPS")
+            }
+            return
+        }
+        lastHomeAttemptMs = now
+        requestAircraftHome(fix.latitude, fix.longitude) { error ->
+            if (!trackingControllerHome) return@requestAircraftHome
+            if (error == null) {
+                lastControllerHome = fix
+                showControllerHomeStatus("Controller home following phone GPS")
+            } else {
+                showControllerHomeStatus("Controller home NOT updated: ${error.description}")
+            }
         }
     }
 
@@ -465,6 +753,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupButtons() {
+        findViewById<Button>(R.id.btnLocateController).setOnClickListener {
+            val fix = currentControllerFix()
+            if (fix == null) {
+                showToast("Controller phone location unavailable; check location permission and GPS")
+            } else {
+                mapView.controller.animateTo(GeoPoint(fix.latitude, fix.longitude))
+            }
+        }
+        btnMissionHome.setOnClickListener { showMissionHomeDialog() }
         findViewById<Button>(R.id.btnSettings).setOnClickListener {
             showSettingsDialog()
         }
@@ -587,6 +884,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     isPaused = false
                     btnPause.text = "Pause"
+                    if (err == null && trackingControllerHome) controllerHomeMissionEnded = true
                     showToast(if (err == null) "Mission Stopped" else "Stop error: ${err.description}")
                 }
             }
@@ -1042,6 +1340,7 @@ class MainActivity : AppCompatActivity() {
         altitude = defaultAltitude(),
         speed = defaultSpeed(),
         finishAction = spFinishAction.selectedItemPosition,
+        home = missionHome,
         waypoints = waypoints.map { waypoint ->
             SavedWaypoint(
                 latitude = waypoint.point.latitude,
@@ -1177,11 +1476,18 @@ class MainActivity : AppCompatActivity() {
         etAltitude.setText(mission.altitude.toString())
         etSpeed.setText(mission.speed.toString())
         spFinishAction.setSelection(mission.finishAction)
+        missionHome = mission.home
+        placingMissionHome = false
+        updateMissionHomeDisplay()
         refreshWaypointMarkers()
         loaded.firstOrNull()?.let { mapView.controller.animateTo(it.point) }
     }
 
     private fun uploadAndStartMission() {
+        if (missionStartPending || homeUpdateInFlight || trackingControllerHome) {
+            showToast("Wait for the current mission or home point update to finish")
+            return
+        }
         val op = getWaypointOperator()
         if (op == null) {
             showToast("Drone not connected!")
@@ -1224,28 +1530,137 @@ class MainActivity : AppCompatActivity() {
         }
 
         val mission = builder.build()
+        val selectedHome = missionHome
+        if (selectedHome.mode == MissionHomeMode.AIRCRAFT) {
+            loadAndStartMission(op, mission, lightActions, false, false)
+            return
+        }
+        val point = when (selectedHome.mode) {
+            MissionHomeMode.FIXED -> {
+                if (selectedHome.latitude == null || selectedHome.longitude == null) {
+                    showToast("Select a fixed mission home on the map first")
+                    return
+                }
+                GeoPoint(selectedHome.latitude, selectedHome.longitude)
+            }
+            MissionHomeMode.CONTROLLER -> {
+                val fix = currentControllerFix()
+                if (fix == null || !fix.isUsableForHome(SystemClock.elapsedRealtime())) {
+                    showToast("Controller home requires a current phone GPS fix accurate to 25 m")
+                    return
+                }
+                GeoPoint(fix.latitude, fix.longitude)
+            }
+            MissionHomeMode.AIRCRAFT -> return
+        }
+        val description = if (selectedHome.mode == MissionHomeMode.FIXED) {
+            "Set the aircraft's return-to-home point to the selected map location"
+        } else {
+            "Set the aircraft's return-to-home point to the phone location and follow it"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Change aircraft home point?")
+            .setMessage("$description (${point.latitude}, ${point.longitude})? " +
+                "The aircraft retains its last accepted home point if updates stop. " +
+                "Verify it is safe before flying.")
+            .setPositiveButton("Set and upload") { _, _ ->
+                if (missionStartPending || homeUpdateInFlight || trackingControllerHome) {
+                    showToast("Wait for the current mission or home point update to finish")
+                    return@setPositiveButton
+                }
+                val fix = if (selectedHome.mode == MissionHomeMode.CONTROLLER) currentControllerFix() else null
+                if (selectedHome.mode == MissionHomeMode.CONTROLLER &&
+                    (fix == null || !fix.isUsableForHome(SystemClock.elapsedRealtime()))) {
+                    showToast("Controller GPS fix is no longer available or accurate enough")
+                    return@setPositiveButton
+                }
+                val target = if (fix != null) GeoPoint(fix.latitude, fix.longitude) else point
+                missionStartPending = true
+                showControllerHomeStatus("Setting aircraft home point...")
+                requestAircraftHome(target.latitude, target.longitude) { error ->
+                    if (error != null) {
+                        missionStartPending = false
+                        showControllerHomeStatus("Home point rejected: ${error.description}")
+                        showToast("Home point not set; mission not started")
+                    } else if (!activityVisible) {
+                        missionStartPending = false
+                        showControllerHomeStatus("Home set, but mission not started: app is not in foreground")
+                    } else {
+                        if (selectedHome.mode == MissionHomeMode.CONTROLLER) {
+                            trackingControllerHome = true
+                            controllerHomeMissionEnded = false
+                            lastControllerHome = fix
+                            lastHomeAttemptMs = SystemClock.elapsedRealtime()
+                            showControllerHomeStatus("Controller home following phone GPS")
+                            locationHandler.removeCallbacks(controllerHomeTick)
+                            locationHandler.post(controllerHomeTick)
+                        } else {
+                            tvControllerHomeStatus.visibility = View.GONE
+                        }
+                        loadAndStartMission(op, mission, lightActions, selectedHome.mode == MissionHomeMode.CONTROLLER, true)
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun stopControllerHomeTracking() {
+        trackingControllerHome = false
+        controllerHomeMissionEnded = false
+        lastControllerHome = null
+        lastHomeAttemptMs = 0L
+        locationHandler.removeCallbacks(controllerHomeTick)
+        tvControllerHomeStatus.visibility = View.GONE
+    }
+
+    private fun loadAndStartMission(
+        op: WaypointMissionOperator,
+        mission: WaypointMission,
+        lightActions: List<LightState?>,
+        controllerHome: Boolean,
+        homeChanged: Boolean
+    ) {
         val loadErr = op.loadMission(mission)
         if (loadErr != null) {
+            missionStartPending = false
+            if (controllerHome) stopControllerHomeTracking()
+            if (homeChanged) showControllerHomeStatus("Mission not loaded; aircraft retains the changed home point")
             showToast("Load failed: ${loadErr.description}")
             return
         }
+        missionStartPending = true
         uploadedFrontLightActions = lightActions
+        val missionLinkGeneration = flightConnectionGeneration
 
         tvMissionState.text = "Mission: Uploading to Mavic Pro..."
         op.uploadMission { uploadErr ->
-            runOnUiThread {
+            runOnUiThread uploadResult@ {
+                if (isDestroyed || missionLinkGeneration != flightConnectionGeneration) return@uploadResult
                 if (uploadErr != null) {
+                    missionStartPending = false
+                    if (controllerHome) stopControllerHomeTracking()
+                    if (homeChanged) showControllerHomeStatus("Upload failed; aircraft retains the changed home point")
                     tvMissionState.text = "Mission: Upload failed"
                     showToast("Upload failed: ${uploadErr.description}")
+                } else if (controllerHome && (!trackingControllerHome || !activityVisible ||
+                        currentControllerFix()?.isUsableForHome(SystemClock.elapsedRealtime()) != true)) {
+                    missionStartPending = false
+                    stopControllerHomeTracking()
+                    showControllerHomeStatus("Mission not started; aircraft retains the changed home point")
                 } else {
                     tvMissionState.text = "Mission: Starting autonomous flight..."
                     op.startMission { startErr ->
-                        runOnUiThread {
+                        runOnUiThread startResult@ {
+                            if (isDestroyed || missionLinkGeneration != flightConnectionGeneration) return@startResult
+                            missionStartPending = false
                             if (startErr == null) {
                                 isPaused = false
                                 btnPause.text = "Pause"
                                 showToast("Mission Started!")
                             } else {
+                                if (controllerHome) stopControllerHomeTracking()
+                                if (homeChanged) showControllerHomeStatus("Mission not started; aircraft retains the changed home point")
                                 showToast("Start failed: ${startErr.description}")
                             }
                         }
@@ -1365,6 +1780,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onExecutionFinish(error: DJIError?) {
                 runOnUiThread {
+                    if (trackingControllerHome) controllerHomeMissionEnded = true
                     isPaused = false
                     btnPause.text = "Pause"
                     tvMissionState.text = if (error == null) {
@@ -1420,6 +1836,8 @@ class MainActivity : AppCompatActivity() {
             val lat = loc.latitude
             val lng = loc.longitude
             val satellites = state.satelliteCount
+            val isFlying = state.isFlying
+            val motorsOn = state.areMotorsOn()
             val heading = state.attitude.yaw.toFloat().takeIf { it.isFinite() }
             val reportedHome = state.homeLocation
             val home = if (state.isHomeLocationSet && reportedHome != null &&
@@ -1429,6 +1847,10 @@ class MainActivity : AppCompatActivity() {
 
             runOnUiThread {
                 if (isDestroyed || generation != linkGeneration) return@runOnUiThread
+                if (trackingControllerHome && controllerHomeMissionEnded && !isFlying && !motorsOn) {
+                    stopControllerHomeTracking()
+                    showToast("Controller-home updates stopped after landing")
+                }
                 droneLat = lat
                 droneLng = lng
                 lastAltitude = alt.takeIf { it.isFinite() }
@@ -2201,16 +2623,24 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         activityVisible = true
         mapView.onResume()
+        startControllerLocationUpdates()
+        if (trackingControllerHome) {
+            locationHandler.removeCallbacks(controllerHomeTick)
+            locationHandler.post(controllerHomeTick)
+        }
     }
 
     override fun onPause() {
         activityVisible = false
+        stopControllerLocationUpdates()
         speech?.stop()
         super.onPause()
         mapView.onPause()
     }
 
     override fun onDestroy() {
+        homeUpdateGeneration++
+        locationHandler.removeCallbacksAndMessages(null)
         (application as MApplication).removeSdkListener(sdkListener)
         speech?.stop()
         speech?.shutdown()

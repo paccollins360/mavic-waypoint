@@ -6,6 +6,20 @@ import org.junit.Test
 
 class SavedMissionTest {
     @Test
+    fun persistsHomeModesAndLoadsOlderMissions() {
+        val legacy = """{"altitude":30.0,"speed":5.0,"finishAction":0,"waypoints":[]}"""
+        val mission = SavedMission.decode(legacy)
+        assertEquals(SavedMissionHome(), mission.home)
+        val fixed = mission.copy(home = SavedMissionHome(MissionHomeMode.FIXED, 34.0, -81.0))
+        assertEquals(fixed, SavedMission.decode(fixed.encode()))
+        val dynamic = mission.copy(home = SavedMissionHome(MissionHomeMode.CONTROLLER))
+        assertEquals(dynamic, SavedMission.decode(dynamic.encode()))
+        assertThrows(IllegalArgumentException::class.java) {
+            mission.copy(home = SavedMissionHome(MissionHomeMode.FIXED, 34.0, null)).encode()
+        }
+    }
+
+    @Test
     fun roundTripPreservesMissionSettingsAndWaypointActions() {
         val mission = SavedMission(
             altitude = 30f,
