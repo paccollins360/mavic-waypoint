@@ -39,6 +39,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.mavicwaypoint.mission.LightState
+import com.mavicwaypoint.mission.SavedAction
+import com.mavicwaypoint.mission.SavedMission
+import com.mavicwaypoint.mission.SavedWaypoint
 import dji.common.battery.BatteryState
 import dji.common.error.DJIError
 import dji.common.flightcontroller.LEDsSettings
@@ -104,7 +107,7 @@ class MainActivity : AppCompatActivity() {
     private var linkGeneration = 0
 
     private data class PlannedWaypoint(
-        val point: GeoPoint,
+        var point: GeoPoint,
         var altitude: Float? = null,
         var speed: Float? = null,
         var actions: List<PlannedAction> = emptyList(),
@@ -466,8 +469,13 @@ class MainActivity : AppCompatActivity() {
             showSettingsDialog()
         }
 
+        findViewById<Button>(R.id.btnMissions).setOnClickListener {
+            showMissionsDialog()
+        }
+
         findViewById<Button>(R.id.btnMenu).setOnClickListener { anchor ->
             PopupMenu(this, anchor).apply {
+                menu.add("Saved missions")
                 menu.add("Center aircraft")
                 menu.add("Clear waypoints")
                 menu.add(if (isMapExpanded) "Show controls" else "Map only")
@@ -477,6 +485,7 @@ class MainActivity : AppCompatActivity() {
                 menu.add("Return to home")
                 setOnMenuItemClickListener { item ->
                     when (item.title) {
+                        "Saved missions" -> showMissionsDialog()
                         "Center aircraft" -> findViewById<Button>(R.id.btnLocate).performClick()
                         "Clear waypoints" -> clearWaypoints()
                         "Map only", "Show controls" -> btnToggleMap.performClick()
@@ -831,20 +840,36 @@ class MainActivity : AppCompatActivity() {
 
     private fun addWaypoint(point: GeoPoint) {
         waypoints.add(PlannedWaypoint(point))
-        val index = waypoints.size
+        refreshWaypointMarkers()
+    }
 
-        val marker = Marker(mapView).apply {
-            position = point
-            title = "WP $index"
-            icon = ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_waypoint_star)
-            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-            setOnMarkerClickListener { _, _ ->
-                showWaypointDialog(index - 1)
-                true
+    private fun refreshWaypointMarkers() {
+        waypointMarkers.forEach { mapView.overlays.remove(it) }
+        waypointMarkers.clear()
+        waypoints.forEachIndexed { index, waypoint ->
+            val marker = Marker(mapView).apply {
+                position = waypoint.point
+                title = "WP ${index + 1}"
+                icon = ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_waypoint_star)
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                setDraggable(true)
+                setOnMarkerClickListener { _, _ ->
+                    showWaypointDialog(index)
+                    true
+                }
+                setOnMarkerDragListener(object : Marker.OnMarkerDragListener {
+                    override fun onMarkerDragStart(marker: Marker) {}
+                    override fun onMarkerDrag(marker: Marker) {}
+                    override fun onMarkerDragEnd(marker: Marker) {
+                        waypoint.point = marker.position
+                        redrawPathLine()
+                        mapView.invalidate()
+                    }
+                })
             }
+            waypointMarkers.add(marker)
+            mapView.overlays.add(marker)
         }
-        waypointMarkers.add(marker)
-        mapView.overlays.add(marker)
         redrawPathLine()
         tvMissionState.text = "Mission: ${waypoints.size} waypoint(s) placed"
         mapView.invalidate()
@@ -862,6 +887,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun redrawPathLine() {
         pathLine?.let { mapView.overlays.remove(it) }
+        pathLine = null
         if (waypoints.size >= 2) {
             pathLine = Polyline(mapView).apply {
                 setPoints(waypoints.map { it.point })
@@ -971,8 +997,20 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Waypoint ${waypointIndex + 1}")
             .setView(ScrollView(this).apply { addView(content) })
             .setPositiveButton("Save", null)
+            .setNeutralButton("Remove", null)
             .setNegativeButton("Cancel", null)
             .show()
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            AlertDialog.Builder(this)
+                .setMessage("Remove waypoint ${waypointIndex + 1}?")
+                .setPositiveButton("Remove") { _, _ ->
+                    waypoints.removeAt(waypointIndex)
+                    refreshWaypointMarkers()
+                    dialog.dismiss()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val newAltitude = altitude.text.toString().toFloatOrNull()
             val newSpeed = speed.text.toString().toFloatOrNull()
@@ -999,6 +1037,149 @@ class MainActivity : AppCompatActivity() {
 
     private fun defaultSpeed(): Float =
         etSpeed.text.toString().toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(1f, 15f) ?: 5f
+
+    private fun currentMission(): SavedMission = SavedMission(
+        altitude = defaultAltitude(),
+        speed = defaultSpeed(),
+        finishAction = spFinishAction.selectedItemPosition,
+        waypoints = waypoints.map { waypoint ->
+            SavedWaypoint(
+                latitude = waypoint.point.latitude,
+                longitude = waypoint.point.longitude,
+                altitude = waypoint.altitude,
+                speed = waypoint.speed,
+                actions = waypoint.actions.map { SavedAction(it.type.name, it.parameter) },
+                frontLight = waypoint.frontLight
+            )
+        }
+    )
+
+    private fun showMissionsDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Missions")
+            .setItems(arrayOf("Save current mission", "Load mission", "Delete saved mission")) { _, choice ->
+                when (choice) {
+                    0 -> showSaveMissionDialog()
+                    1 -> chooseSavedMission(delete = false)
+                    2 -> chooseSavedMission(delete = true)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showSaveMissionDialog() {
+        val name = EditText(this).apply {
+            hint = "Mission name"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setSingleLine()
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Save mission")
+            .setView(name)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val missionName = name.text.toString().trim()
+            if (missionName.isEmpty()) {
+                name.error = "Enter a mission name"
+                return@setOnClickListener
+            }
+            val preferences = getSharedPreferences("saved_missions", MODE_PRIVATE)
+            fun save() {
+                val encoded = try {
+                    currentMission().encode()
+                } catch (error: IllegalArgumentException) {
+                    showToast("Cannot save mission: ${error.message}")
+                    return
+                }
+                if (preferences.edit().putString(missionName, encoded).commit()) {
+                    dialog.dismiss()
+                    showToast("Mission saved")
+                } else {
+                    showToast("Could not save mission")
+                }
+            }
+            if (preferences.contains(missionName)) {
+                AlertDialog.Builder(this)
+                    .setMessage("Replace saved mission \"$missionName\"?")
+                    .setPositiveButton("Replace") { _, _ -> save() }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            } else {
+                save()
+            }
+        }
+    }
+
+    private fun chooseSavedMission(delete: Boolean) {
+        val preferences = getSharedPreferences("saved_missions", MODE_PRIVATE)
+        val names = preferences.all.keys.sorted().toTypedArray()
+        if (names.isEmpty()) {
+            showToast("No saved missions")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(if (delete) "Delete mission" else "Load mission")
+            .setItems(names) { _, selected ->
+                val name = names[selected]
+                val message = if (delete) "Delete \"$name\"?" else
+                    "Load \"$name\" and replace the current mission? Unsaved edits will be lost."
+                AlertDialog.Builder(this)
+                    .setMessage(message)
+                    .setPositiveButton(if (delete) "Delete" else "Load") { _, _ ->
+                        if (delete) {
+                            if (preferences.edit().remove(name).commit()) showToast("Mission deleted")
+                            else showToast("Could not delete mission")
+                        } else {
+                            val raw = preferences.all[name] as? String
+                            val mission = try {
+                                requireNotNull(raw) { "Saved mission is missing or invalid" }
+                                SavedMission.decode(raw)
+                            } catch (error: IllegalArgumentException) {
+                                showToast("Could not load mission: ${error.message}")
+                                return@setPositiveButton
+                            }
+                            loadMission(mission)
+                            showToast("Mission loaded")
+                        }
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun loadMission(mission: SavedMission) {
+        val loaded = mission.waypoints.map { waypoint ->
+            PlannedWaypoint(
+                point = GeoPoint(waypoint.latitude, waypoint.longitude),
+                altitude = waypoint.altitude,
+                speed = waypoint.speed,
+                actions = waypoint.actions.map { action ->
+                    val type = WaypointActionType.valueOf(action.type)
+                    val label = when (action.type) {
+                        "STAY" -> "Stay ${action.parameter / 1000} s"
+                        "START_TAKE_PHOTO" -> "Take photo"
+                        "START_RECORD" -> "Start recording"
+                        else -> "Stop recording"
+                    }
+                    PlannedAction(type, action.parameter, label)
+                },
+                frontLight = waypoint.frontLight
+            )
+        }
+        waypoints.clear()
+        waypoints.addAll(loaded)
+        etAltitude.setText(mission.altitude.toString())
+        etSpeed.setText(mission.speed.toString())
+        spFinishAction.setSelection(mission.finishAction)
+        refreshWaypointMarkers()
+        loaded.firstOrNull()?.let { mapView.controller.animateTo(it.point) }
+    }
 
     private fun uploadAndStartMission() {
         val op = getWaypointOperator()

@@ -70,6 +70,8 @@ On the map, blue six-point stars mark waypoints and an orange pitchfork marks th
 
 Tap a waypoint to view its coordinates and set its altitude (5–120 m), speed to the next waypoint (1–15 m/s), and arrival actions. Add up to 15 onboard actions in order: stay for 1–6 seconds, take a photo, or start/stop recording. Remove and re-add actions to change their order. The bottom altitude and speed controls remain the defaults for waypoints that have not been edited; saving a waypoint gives it its own values.
 
+Long-press and drag a waypoint to move it, or tap it and choose **Remove**. Open **Mission → Missions** (or **More options → Saved missions**) to save the current mission under a name, load it later, or delete a saved mission. Saving an existing name asks before replacing it; loading replaces the current map and mission settings after confirmation. Saved missions include waypoint order, positions, individual settings and actions, default altitude and speed, and the finish action. They are stored privately on this device and are removed if the app's data is cleared or the app is uninstalled. Loading or editing a mission does not change one already uploaded to the aircraft.
+
 The optional front-light setting is sent by the phone when arrival is reported, independently of the onboard actions. It requires an active connection and its timing relative to those actions is not guaranteed. Edits made after uploading apply to the next mission upload, not the mission already loaded on the aircraft. Test actions in the simulator before flying.
 
 ---

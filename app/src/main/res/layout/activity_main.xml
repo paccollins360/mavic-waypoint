@@ -256,6 +256,16 @@
         </LinearLayout>
 
         <Button
+            android:id="@+id/btnMissions"
+            android:layout_width="96dp"
+            android:layout_height="54dp"
+            android:layout_marginStart="6dp"
+            android:text="MISSIONS"
+            android:textSize="11sp"
+            android:backgroundTint="#245C7A"
+            android:textColor="#FFFFFF" />
+
+        <Button
             android:id="@+id/btnStart"
             android:layout_width="118dp"
             android:layout_height="54dp"
